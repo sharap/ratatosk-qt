@@ -239,7 +239,7 @@ ColumnLayout {
             }
         }
 
-        footer: DialogButtonBox {
+        footer: DialogButtons {
             Button {
                 flat: true
                 visible: section.pairing.pendingUri !== "" && !section.pairing.pendingConnected
@@ -281,7 +281,15 @@ ColumnLayout {
             }
         }
 
-        footer: DialogButtonBox {
+        footer: DialogButtons {
+            Button {
+                flat: true
+                text: qsTr("Закрыть, ссылка передана")
+                onClicked: {
+                    closing.close()
+                    linking.leave(false)
+                }
+            }
             Button {
                 flat: true
                 text: qsTr("Отменить сопряжение")
@@ -289,14 +297,6 @@ ColumnLayout {
                 onClicked: {
                     closing.close()
                     linking.leave(true)
-                }
-            }
-            Button {
-                flat: true
-                text: qsTr("Закрыть, ссылка передана")
-                onClicked: {
-                    closing.close()
-                    linking.leave(false)
                 }
             }
         }

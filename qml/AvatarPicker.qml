@@ -75,13 +75,19 @@ Item {
                     id: photo
 
                     // Меньшая сторона заполняет рамку, масштаб растёт от неё.
-                    readonly property real fit: sourceSize.width > 0
-                        ? frame.side / Math.min(sourceSize.width, sourceSize.height) : 1
+                    // Размер берётся у загруженной картинки (implicit*):
+                    // sourceSize ниже — это просьба декодеру, а не её размер.
+                    readonly property real fit: implicitWidth > 0
+                        ? frame.side / Math.min(implicitWidth, implicitHeight) : 1
                     property real zoom: 1
 
-                    width: sourceSize.width * fit * zoom
-                    height: sourceSize.height * fit * zoom
+                    width: implicitWidth * fit * zoom
+                    height: implicitHeight * fit * zoom
                     autoTransform: true
+                    // Снимок с камеры бывает крупнее наибольшей текстуры
+                    // слабого видеоядра — тогда вместо него чёрный квадрат.
+                    sourceSize.width: 2048
+                    sourceSize.height: 2048
                     onStatusChanged: {
                         if (status === Image.Ready) {
                             zoom = 1

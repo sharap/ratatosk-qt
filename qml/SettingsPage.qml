@@ -970,14 +970,13 @@ DetailPage {
             }
         }
 
-        footer: DialogButtonBox {
+        footer: DialogButtons {
             Button {
                 flat: true
-                visible: page.mesh.key !== ""
-                text: qsTr("Снять ключ")
-                Material.foreground: Material.Red
+                enabled: keyField.text.trim() !== ""
+                text: qsTr("Сохранить")
                 onClicked: {
-                    keyRefusal.text = page.mesh.applyKey("")
+                    keyRefusal.text = page.mesh.applyKey(keyField.text)
                     if (keyRefusal.text === "")
                         keyDialog.close()
                 }
@@ -985,14 +984,15 @@ DetailPage {
             Button {
                 flat: true
                 text: qsTr("Отмена")
-                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
+                onClicked: keyDialog.reject()
             }
             Button {
                 flat: true
-                enabled: keyField.text.trim() !== ""
-                text: qsTr("Сохранить")
+                visible: page.mesh.key !== ""
+                text: qsTr("Снять ключ")
+                Material.foreground: Material.Red
                 onClicked: {
-                    keyRefusal.text = page.mesh.applyKey(keyField.text)
+                    keyRefusal.text = page.mesh.applyKey("")
                     if (keyRefusal.text === "")
                         keyDialog.close()
                 }

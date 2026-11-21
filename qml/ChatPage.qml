@@ -1246,7 +1246,17 @@ Page {
             }
         }
 
-        footer: DialogButtonBox {
+        footer: DialogButtons {
+            Button {
+                flat: true
+                text: qsTr("Открыть")
+                onClicked: linkDialog.accept()
+            }
+            Button {
+                flat: true
+                text: qsTr("Отмена")
+                onClicked: linkDialog.reject()
+            }
             Button {
                 flat: true
                 text: qsTr("Копировать")
@@ -1254,16 +1264,6 @@ Page {
                     page.copy(linkDialog.link)
                     linkDialog.close()
                 }
-            }
-            Button {
-                flat: true
-                text: qsTr("Отмена")
-                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
-            }
-            Button {
-                flat: true
-                text: qsTr("Открыть")
-                DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
             }
         }
     }

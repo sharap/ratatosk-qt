@@ -34,6 +34,7 @@ fn main() {
                 "qml/ChannelPage.qml",
                 "qml/CompanionDialog.qml",
                 "qml/PairedDevices.qml",
+                "qml/DialogButtons.qml",
             ]),
     )
     .qt_module("Quick")

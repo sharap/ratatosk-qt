@@ -449,9 +449,16 @@ Item {
             }
         }
 
-        footer: DialogButtonBox {
+        footer: DialogButtons {
             visible: outcome.state !== "working"
 
+            Button {
+                flat: true
+                // Ключ показан один раз: закрыть — значит подтвердить, что он сохранён.
+                text: outcome.state === "exported" ? qsTr("Я сохранил ключ")
+                    : outcome.state === "failed" ? qsTr("Закрыть") : qsTr("Готово")
+                onClicked: flow.backup.clear()
+            }
             Button {
                 flat: true
                 visible: outcome.state === "exported"
@@ -463,13 +470,6 @@ Item {
                 visible: outcome.state === "exported"
                 text: qsTr("Показать в папке")
                 onClicked: Qt.openUrlExternally("file://" + flow.backup.path.substring(0, flow.backup.path.lastIndexOf("/")))
-            }
-            Button {
-                flat: true
-                // Ключ показан один раз: закрыть — значит подтвердить, что он сохранён.
-                text: outcome.state === "exported" ? qsTr("Я сохранил ключ")
-                    : outcome.state === "failed" ? qsTr("Закрыть") : qsTr("Готово")
-                onClicked: flow.backup.clear()
             }
         }
     }

@@ -615,18 +615,7 @@ DetailPage {
             }
         }
 
-        footer: DialogButtonBox {
-            Button {
-                flat: true
-                text: qsTr("Закрыть")
-                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
-            }
-            Button {
-                flat: true
-                visible: linkDialog.link !== ""
-                text: qsTr("Копировать")
-                onClicked: page.copy(linkDialog.link)
-            }
+        footer: DialogButtons {
             Button {
                 flat: true
                 visible: linkDialog.link === ""
@@ -640,6 +629,17 @@ DetailPage {
                         linkDialog.link = answer
                     }
                 }
+            }
+            Button {
+                flat: true
+                visible: linkDialog.link !== ""
+                text: qsTr("Копировать")
+                onClicked: page.copy(linkDialog.link)
+            }
+            Button {
+                flat: true
+                text: qsTr("Закрыть")
+                onClicked: linkDialog.reject()
             }
         }
     }

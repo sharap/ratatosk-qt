@@ -30,7 +30,9 @@ Item {
     Dialog {
         id: createDialog
 
-        property bool open: true
+        // Не `open`: так у окна зовётся метод показа, и свойство с тем же
+        // именем его заслоняло — окно не открывалось вовсе.
+        property bool openKind: true
 
         parent: Overlay.overlay
         anchors.centerIn: parent
@@ -40,7 +42,7 @@ Item {
         title: qsTr("Создать канал")
         onAboutToShow: {
             channelTitle.clear()
-            open = true
+            openKind = true
         }
         onOpened: channelTitle.forceActiveFocus()
 
@@ -71,18 +73,18 @@ Item {
                 RadioButton {
                     Layout.fillWidth: true
                     text: qsTr("Открытый: читает любой, кому дали ссылку")
-                    checked: createDialog.open
-                    onClicked: createDialog.open = true
+                    checked: createDialog.openKind
+                    onClicked: createDialog.openKind = true
                 }
                 RadioButton {
                     Layout.fillWidth: true
                     text: qsTr("По приглашению: читателей впускаете вы")
-                    checked: !createDialog.open
-                    onClicked: createDialog.open = false
+                    checked: !createDialog.openKind
+                    onClicked: createDialog.openKind = false
                 }
                 // Слова ядра — до заведения открытого канала.
                 Note {
-                    visible: createDialog.open
+                    visible: createDialog.openKind
                     text: dialogs.channels.openNotice
                 }
             }
@@ -99,7 +101,7 @@ Item {
                 enabled: channelTitle.text.trim() !== ""
                 text: qsTr("Завести")
                 onClicked: {
-                    const reason = dialogs.channels.create(channelTitle.text, createDialog.open)
+                    const reason = dialogs.channels.create(channelTitle.text, createDialog.openKind)
                     if (reason !== "")
                         dialogs.refused(reason)
                     createDialog.close()
@@ -240,31 +242,22 @@ Item {
             }
         }
 
-        footer: DialogButtonBox {
+        // Главная кнопка первой: она встаёт справа.
+        footer: DialogButtons {
             Button {
                 flat: true
-                text: qsTr("Отмена")
-                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
+                visible: subscribeDialog.stage === "seen" || subscribeDialog.stage === "blind"
+                text: qsTr("Подписаться")
+                onClicked: subscribeDialog.subscribe()
             }
             Button {
                 flat: true
-                visible: subscribeDialog.stage === "link"
+                visible: subscribeDialog.stage === "link" || subscribeDialog.stage === "ask"
                 enabled: link.text.trim() !== ""
-                text: qsTr("Подписаться, не глядя")
-                onClicked: subscribeDialog.stage = "blind"
-            }
-            Button {
-                flat: true
-                visible: subscribeDialog.stage === "link"
-                enabled: link.text.trim() !== ""
-                text: qsTr("Посмотреть канал")
-                onClicked: subscribeDialog.stage = "ask"
-            }
-            Button {
-                flat: true
-                visible: subscribeDialog.stage === "ask"
                 text: qsTr("Посмотреть канал")
                 onClicked: {
+                    if (subscribeDialog.stage === "link")
+                        return subscribeDialog.stage = "ask"
                     const reason = dialogs.channels.preview(link.text)
                     if (reason !== "") {
                         dialogs.refused(reason)
@@ -276,16 +269,17 @@ Item {
             }
             Button {
                 flat: true
-                // Ответа может и не быть — это не отказ; подписаться можно и так.
-                visible: subscribeDialog.stage === "wait"
+                // Ответа на предпросмотр может и не быть — это не отказ;
+                // подписаться можно и так.
+                visible: subscribeDialog.stage === "link" || subscribeDialog.stage === "wait"
+                enabled: link.text.trim() !== ""
                 text: qsTr("Подписаться, не глядя")
                 onClicked: subscribeDialog.stage = "blind"
             }
             Button {
                 flat: true
-                visible: subscribeDialog.stage === "seen" || subscribeDialog.stage === "blind"
-                text: qsTr("Подписаться")
-                onClicked: subscribeDialog.subscribe()
+                text: qsTr("Отмена")
+                onClicked: subscribeDialog.reject()
             }
         }
     }

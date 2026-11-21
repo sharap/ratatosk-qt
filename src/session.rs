@@ -717,6 +717,23 @@ impl qobject::Session {
         }
         avatars::forget_mine();
         self.as_mut().reload_avatar();
+        // Команда ушла в очередь ядра: на медленной машине чтение сразу
+        // после неё возвращает ещё прежнее лицо. Перечитываем, когда ядро
+        // успело её исполнить, — и не полагаемся на то, что о своём фото
+        // придёт событие.
+        let qt_thread = self.qt_thread();
+        std::thread::spawn(move || {
+            for wait_ms in [300, 1000, 3000] {
+                std::thread::sleep(std::time::Duration::from_millis(wait_ms));
+                let reloaded = qt_thread.queue(|session| {
+                    avatars::forget_mine();
+                    session.reload_avatar();
+                });
+                if reloaded.is_err() {
+                    break;
+                }
+            }
+        });
         QString::default()
     }
 

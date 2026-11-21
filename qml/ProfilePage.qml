@@ -109,7 +109,8 @@ DetailPage {
         font.family: "monospace"
         wrapMode: Text.WrapAnywhere
     }
-    RowLayout {
+    // Flow, а не строка: три кнопки на узком экране в ряд не помещаются.
+    Flow {
         Layout.fillWidth: true
         visible: !Session.companion
         spacing: 8
@@ -119,7 +120,6 @@ DetailPage {
             text: qsTr("Копировать")
             onClicked: page.copy(Session.fingerprint, "")
         }
-        Item { Layout.fillWidth: true }
         Button {
             flat: true
             text: qsTr("Мой QR-код")
