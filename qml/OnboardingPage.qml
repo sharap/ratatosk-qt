@@ -20,7 +20,7 @@ EntryPage {
         if (pin.text === "")
             noPin.open()
         else
-            Session.create(label.text, name.text, pin.text)
+            Session.create(label.text, name.text, pin.text, bind.checked)
     }
 
     heading: "Ratatosk"
@@ -54,6 +54,27 @@ EntryPage {
         echoMode: TextInput.Password
         inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
         onAccepted: page.submit()
+    }
+
+    // Привязка к машине выбирается один раз, при создании, и только там,
+    // где есть системное хранилище секретов.
+    CheckBox {
+        id: bind
+        visible: Session.secretStore
+        text: qsTr("Привязать к этому компьютеру")
+    }
+    Label {
+        Layout.fillWidth: true
+        Layout.leftMargin: 44
+        Layout.topMargin: -8
+        visible: Session.secretStore
+        text: bind.checked
+            ? qsTr("Секрет хранится в системной связке ключей. Переустановка системы или сброс связки ключей — потеря переписки: её не вернёт ни PIN, ни резервная фраза. Выбирается один раз, при создании.")
+            : qsTr("Файл аккаунта не откроется на другой машине — ни с PIN, ни без него.")
+        color: bind.checked ? Material.color(Material.Orange) : Material.foreground
+        opacity: bind.checked ? 1 : 0.7
+        font.pixelSize: 12
+        wrapMode: Text.Wrap
     }
 
     Label {
@@ -151,6 +172,6 @@ EntryPage {
                 DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
             }
         }
-        onAccepted: Session.create(label.text, name.text, "")
+        onAccepted: Session.create(label.text, name.text, "", bind.checked)
     }
 }

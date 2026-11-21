@@ -26,6 +26,12 @@ pub mod qobject {
         // спрашивать нечего: у аккаунта без PIN поле было бы вопросом
         // о том, чего нет.
         #[qproperty(bool, pin_required, cxx_name = "pinRequired")]
+        // Есть ли системное хранилище секретов: без него аккаунт к этому
+        // компьютеру не привязать.
+        #[qproperty(bool, secret_store, cxx_name = "secretStore")]
+        // Открытый аккаунт привязан к этому компьютеру: его архив
+        // восстановится только здесь.
+        #[qproperty(bool, device_bound, cxx_name = "deviceBound")]
         #[qproperty(QString, fingerprint)]
         #[qproperty(QString, contact_uri, cxx_name = "contactUri")]
         // Имя, под которым меня видят другие, и моё фото.
@@ -95,8 +101,13 @@ pub mod qobject {
         fn unlock(self: Pin<&mut Session>, pin: &QString);
 
         /// Заводит аккаунт и открывает его. Пустой PIN — без PIN.
+        ///
+        /// `bind` — открывать базу ещё и секретом устройства: 32 случайных
+        /// байта в хранилище ОС. Файл базы без этой машины тогда не
+        /// открывается; но и потеря хранилища — потеря переписки.
+        /// Выбирается один раз, при создании.
         #[qinvokable]
-        fn create(self: Pin<&mut Session>, label: &QString, name: &QString, pin: &QString);
+        fn create(self: Pin<&mut Session>, label: &QString, name: &QString, pin: &QString, bind: bool);
 
         /// Ищет скрытый аккаунт по PIN и открывает его.
         #[qinvokable]
@@ -179,7 +190,7 @@ use cxx_qt_lib::QString;
 
 use ratatosk_ffi::FfiEvent;
 
-use crate::{account, avatars, prefs};
+use crate::{account, avatars, prefs, secrets};
 
 /// Имя скрытого аккаунта на экране: своего у него нет — он вне реестра.
 const HIDDEN_LABEL: &str = "Скрытый аккаунт";
@@ -190,6 +201,8 @@ pub struct SessionRust {
     selected_id: QString,
     selected_label: QString,
     pin_required: bool,
+    secret_store: bool,
+    device_bound: bool,
     fingerprint: QString,
     contact_uri: QString,
     display_name: QString,
@@ -226,6 +239,8 @@ impl Default for SessionRust {
             selected_id: QString::default(),
             selected_label: QString::default(),
             pin_required: false,
+            secret_store: false,
+            device_bound: false,
             fingerprint: QString::default(),
             contact_uri: QString::default(),
             display_name: QString::default(),
@@ -259,12 +274,23 @@ fn needs_pin_key(id: &str) -> String {
     format!("needs_pin.{id}")
 }
 
+fn bound_key(id: &str) -> String {
+    format!("device_bound.{id}")
+}
+
 fn name_key(id: &str) -> String {
     format!("name.{id}")
 }
 
 impl cxx_qt::Initialize for qobject::Session {
     fn initialize(self: Pin<&mut Self>) {
+        // Хранилище секретов может спросить пароль связки ключей — не на
+        // потоке окна.
+        let probe = self.qt_thread();
+        std::thread::spawn(move || {
+            let available = secrets::available();
+            let _ = probe.queue(move |session| session.set_secret_store(available));
+        });
         let qt_thread = self.qt_thread();
         account::subscribe(move |event| match event {
             FfiEvent::OwnAvatarChanged => qt_thread.queue(|session| session.reload_avatar()).is_ok(),
@@ -337,7 +363,23 @@ impl qobject::Session {
         std::thread::spawn(move || {
             let name = prefs::get(&name_key(&hex)).unwrap_or(label);
             let had_pin = pin.is_some();
-            let result = account::open(&id, pin, name);
+            // Привязанному аккаунту нужен секрет устройства из хранилища ОС.
+            let device_key = if prefs::get(&bound_key(&hex)).is_some() {
+                match secrets::get(&format!("{}{hex}", secrets::DEVICE_KEY_PREFIX)) {
+                    Some(secret) => Some(secret),
+                    None => {
+                        let reason = "Этот аккаунт привязан к этому компьютеру, но его секрет недоступен \
+                                      в системной связке ключей"
+                            .to_owned();
+                        // Не «тихая» неудача: PIN тут ни при чём.
+                        let _ = qt_thread.queue(move |session| session.opened(hex, had_pin, false, Err(reason)));
+                        return;
+                    }
+                }
+            } else {
+                None
+            };
+            let result = account::open(&id, pin, device_key, name);
             let _ = qt_thread.queue(move |session| session.opened(hex, had_pin, silent, result));
         });
     }
@@ -356,6 +398,7 @@ impl qobject::Session {
                     self.as_mut().set_fingerprint(QString::from(&core.client.fingerprint()));
                     self.as_mut().set_contact_uri(QString::from(&core.client.my_contact_uri()));
                 }
+                self.as_mut().set_device_bound(prefs::get(&bound_key(&hex)).is_some());
                 let name = prefs::get(&name_key(&hex)).unwrap_or_else(|| self.selected_label.to_string());
                 self.as_mut().set_display_name(QString::from(&name));
                 self.as_mut().reload_avatar();
@@ -375,7 +418,7 @@ impl qobject::Session {
         }
     }
 
-    pub fn create(mut self: Pin<&mut Self>, label: &QString, name: &QString, pin: &QString) {
+    pub fn create(mut self: Pin<&mut Self>, label: &QString, name: &QString, pin: &QString, bind: bool) {
         if self.opening {
             return;
         }
@@ -387,6 +430,19 @@ impl qobject::Session {
             }
         };
         let hex = account::to_hex(&account.id);
+        if bind {
+            // Сначала сохранить, потом открыть: база, заведённая ключом,
+            // который не удалось записать, не откроется больше никогда.
+            let stored = secrets::random(32)
+                .is_some_and(|secret| secrets::put(&format!("{}{hex}", secrets::DEVICE_KEY_PREFIX), &secret));
+            if !stored {
+                let _ = account::wipe(&account.id);
+                return self.set_error(QString::from(
+                    "Не удалось создать аккаунт: системное хранилище секретов недоступно",
+                ));
+            }
+            prefs::set(&bound_key(&hex), Some("1"));
+        }
         prefs::set(&name_key(&hex), Some(name.to_string().trim()));
         self.as_mut().accounts_changed();
         self.as_mut().set_selected_id(QString::from(&hex));
@@ -431,6 +487,7 @@ impl qobject::Session {
         self.as_mut().set_contact_uri(QString::default());
         self.as_mut().set_display_name(QString::default());
         self.as_mut().set_avatar(QString::default());
+        self.as_mut().set_device_bound(false);
         self.deselect();
     }
 
@@ -442,6 +499,14 @@ impl qobject::Session {
         }
         prefs::set(&needs_pin_key(&hex), None);
         prefs::set(&name_key(&hex), None);
+        for setting in ["lan_decided", "notify_name", "notify_text"] {
+            prefs::set(&format!("{setting}.{hex}"), None);
+        }
+        // Секрет устройства без аккаунта — мусор в связке ключей.
+        if prefs::get(&bound_key(&hex)).is_some() {
+            secrets::delete(&format!("{}{hex}", secrets::DEVICE_KEY_PREFIX));
+            prefs::set(&bound_key(&hex), None);
+        }
         if prefs::get("last").as_deref() == Some(hex.as_str()) {
             prefs::set("last", None);
         }

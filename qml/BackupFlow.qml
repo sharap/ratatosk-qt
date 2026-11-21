@@ -78,6 +78,15 @@ Item {
                 width: parent.width
                 spacing: 6
 
+                // Секрет устройства в архив не попадает.
+                Label {
+                    Layout.fillWidth: true
+                    visible: Session.deviceBound
+                    text: qsTr("Аккаунт привязан к этому компьютеру: восстановить его из архива получится только здесь — секрет устройства в архив не попадает.")
+                    wrapMode: Text.Wrap
+                    color: Material.color(Material.Orange)
+                    font.pixelSize: 12
+                }
                 Label {
                     text: qsTr("Что сохранить")
                     font.bold: true

@@ -13,6 +13,7 @@ mod models;
 mod notify;
 mod osk;
 mod prefs;
+mod secrets;
 mod seed;
 mod session;
 mod transports;

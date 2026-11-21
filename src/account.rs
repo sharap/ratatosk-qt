@@ -85,10 +85,18 @@ pub fn create(label: String) -> Result<FfiAccount, String> {
 
 /// Открывает аккаунт и поднимает для него ядро. **Долго**: с PIN ключ
 /// выводится секунды, звать не с потока окна.
-pub fn open(id: &[u8], pin: Option<String>, display_name: String) -> Result<(), String> {
+///
+/// `device_key` — секрет устройства из хранилища ОС: аккаунт, привязанный
+/// к машине, без него не открывается ни с PIN, ни без.
+pub fn open(
+    id: &[u8],
+    pin: Option<String>,
+    device_key: Option<Vec<u8>>,
+    display_name: String,
+) -> Result<(), String> {
     let registry = registry()?;
     let client = registry
-        .open_account(id.to_vec(), pin, None, display_name)
+        .open_account(id.to_vec(), pin, device_key, display_name)
         .map_err(|e| e.to_string())?;
     client.set_observer(Arc::new(Hub));
     // Локальная сеть у ядра выключена, а здесь включается при первом
