@@ -1,6 +1,7 @@
 //! Проба интерфейса Ratatosk на Qt Quick с моделями на Rust.
 
 mod account;
+mod app;
 mod avatars;
 mod cards;
 mod files;
@@ -17,7 +18,7 @@ mod voice;
 
 use std::time::Instant;
 
-use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QQuickStyle, QString, QUrl};
+use cxx_qt_lib::{QQmlApplicationEngine, QQuickStyle, QString, QUrl};
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -43,7 +44,7 @@ fn main() {
         eprintln!("реестр аккаунтов не открылся: {error}");
     }
 
-    let mut app = QGuiApplication::new();
+    let mut app = app::application_new();
     QQuickStyle::set_style(&QString::from("Material"));
 
     let mut engine = QQmlApplicationEngine::new();
@@ -53,7 +54,7 @@ fn main() {
     eprintln!("окно загружено за {} мс", started.elapsed().as_millis());
 
     if let Some(app) = app.as_mut() {
-        app.exec();
+        app::application_exec(app);
     }
 
     // Движок уходит раньше ядра: его объекты ещё держат подписки.

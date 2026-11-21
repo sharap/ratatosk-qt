@@ -154,7 +154,8 @@ ApplicationWindow {
         }
     }
     function bringUp() {
-        show()
+        // Не `show()`: так в этом окне зовётся смена стопки справа.
+        visible = true
         raise()
         requestActivate()
     }
