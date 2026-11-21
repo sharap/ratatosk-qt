@@ -42,6 +42,9 @@ pub mod qobject {
         #[qproperty(bool, bt_ready, cxx_name = "btReady")]
         // Есть ли у ядра чем поднять эфир; нет — раздела не показываем.
         #[qproperty(bool, bt_has_radio, cxx_name = "btHasRadio")]
+        // Пределы отдачи: сколько блоков в минуту одному и всем вместе.
+        #[qproperty(i32, give_per_peer, cxx_name = "givePerPeer")]
+        #[qproperty(i32, give_total, cxx_name = "giveTotal")]
         type Transports = super::TransportsRust;
 
         /// Почта не завелась или не вошла: текст для показа.
@@ -76,6 +79,10 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "createMailAccount"]
         fn create_mail_account(self: Pin<&mut Transports>, url: &QString, via_tor: bool) -> QString;
+
+        #[qinvokable]
+        #[cxx_name = "setGivingLimits"]
+        fn set_giving_limits(self: Pin<&mut Transports>, per_peer: i32, total: i32) -> QString;
 
         #[qinvokable]
         #[cxx_name = "clearMailAccount"]
@@ -119,6 +126,8 @@ pub struct TransportsRust {
     bt_enabled: bool,
     bt_ready: bool,
     bt_has_radio: bool,
+    give_per_peer: i32,
+    give_total: i32,
     /// Onion-адрес уже объявлен в карточке: второй раз за сеанс не нужно.
     announced_onion: bool,
 }
@@ -150,6 +159,8 @@ impl Default for TransportsRust {
             bt_enabled: false,
             bt_ready: false,
             bt_has_radio: false,
+            give_per_peer: 0,
+            give_total: 0,
             announced_onion: false,
         }
     }
@@ -254,6 +265,10 @@ impl qobject::Transports {
             self.as_mut().set_mailbox_limit(mail.mailbox_limit_bytes.unwrap_or(0) as f64);
             self.as_mut().set_mailbox_crowded(mail.mailbox_crowded);
         }
+        if let Ok(limits) = client.giving_limits() {
+            self.as_mut().set_give_per_peer(i32::try_from(limits.per_peer).unwrap_or(i32::MAX));
+            self.as_mut().set_give_total(i32::try_from(limits.total).unwrap_or(i32::MAX));
+        }
         // Пароль ящика в окно не отдаётся: показывать его негде и незачем.
         let account = client.mail_account().ok().flatten();
         self.as_mut().set_mail_configured(account.is_some());
@@ -289,6 +304,8 @@ impl qobject::Transports {
         self.as_mut().bt_enabled_changed();
         self.as_mut().bt_ready_changed();
         self.as_mut().bt_has_radio_changed();
+        self.as_mut().give_per_peer_changed();
+        self.as_mut().give_total_changed();
     }
 
     /// Tor сообщил о ходе подъёма. Поднялся — объявляем onion-адрес
@@ -376,6 +393,16 @@ impl qobject::Transports {
         }
         self.refresh();
         verdict(done)
+    }
+
+    pub fn set_giving_limits(self: Pin<&mut Self>, per_peer: i32, total: i32) -> QString {
+        let Some(core) = account::core() else { return closed() };
+        let (Ok(per_peer), Ok(total)) = (u32::try_from(per_peer), u32::try_from(total)) else {
+            return QString::from("Предел — неотрицательное число");
+        };
+        let done = verdict(core.client.set_giving_limits(ratatosk_ffi::FfiGivingLimits { per_peer, total }));
+        self.refresh();
+        done
     }
 
     pub fn clear_mail_account(self: Pin<&mut Self>) -> QString {

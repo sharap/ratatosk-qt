@@ -167,6 +167,8 @@ ApplicationWindow {
     }
     ContactListModel { id: contacts }
     Transports { id: transports }
+    Mesh { id: mesh }
+    Nostr { id: nostr }
     ContactCard { id: contactCard }
     GroupCard { id: groupCard }
     // Непрочитанное не копится в чате, который человек сейчас видит.
@@ -376,6 +378,8 @@ ApplicationWindow {
                 visible: root.topKind === "settings"
 
                 transports: transports
+                mesh: mesh
+                nostr: nostr
                 themeColors: root.themeColors
                 showBack: !root.wide
                 onBack: root.back()

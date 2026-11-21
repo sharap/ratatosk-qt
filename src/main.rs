@@ -4,6 +4,7 @@ mod account;
 mod avatars;
 mod cards;
 mod markup;
+mod mesh;
 mod models;
 mod osk;
 mod prefs;

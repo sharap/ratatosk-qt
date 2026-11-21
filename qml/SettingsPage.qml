@@ -8,6 +8,8 @@ DetailPage {
     id: page
 
     required property Transports transports
+    required property Mesh mesh
+    required property Nostr nostr
     // Цвета темы на выбор: имя для настройки и сам цвет.
     required property var themeColors
 
@@ -32,7 +34,57 @@ DetailPage {
     }
 
     title: qsTr("Настройки")
-    onVisibleChanged: if (visible) transports.refresh()
+    onVisibleChanged: if (visible) reload()
+
+    function reload() {
+        transports.refresh()
+        mesh.refresh()
+        nostr.refresh()
+    }
+    // Разбор строк «поле, табуляция, поле…» из моделей меша и nostr.
+    function table(lines) {
+        return lines === "" ? [] : lines.split("\n").map(line => line.split("\t"))
+    }
+    readonly property var meshAlive: table(mesh.alive)
+    readonly property var meshPeers: mesh.peers === "" ? [] : mesh.peers.split("\n")
+    readonly property var nostrAlive: table(nostr.alive)
+    readonly property var nostrRelays: nostr.relays === "" ? [] : nostr.relays.split("\n")
+
+    function switchMesh(to) {
+        const from = mesh.mode
+        if (from === to)
+            return
+        // Что сказать до переключения, зависит от того, откуда и куда.
+        const texts = []
+        if (from === "embedded" && to !== "embedded")
+            texts.push(mesh.nodeStopNotice)
+        if (from === "off" && to !== "off")
+            texts.push(mesh.warning)
+        if (to === "embedded")
+            texts.push(mesh.nodeNotice)
+        confirm.title = qsTr("Yggdrasil")
+        confirm.ask(texts, () => { page.tell(mesh.switchMode(to)); transports.refresh() })
+    }
+
+    // Живые пиры и реле — пока экран открыт.
+    Timer {
+        interval: 3000
+        repeat: true
+        running: page.visible && (page.mesh.mode === "embedded" || page.nostr.enabled)
+        onTriggered: {
+            page.mesh.poll()
+            page.nostr.poll()
+        }
+    }
+    Connections {
+        target: page.mesh
+        function onDaemonAnswered(key, refusal) {
+            if (refusal !== "")
+                keyRefusal.text = refusal
+            else
+                keyField.text = key
+        }
+    }
 
     Connections {
         target: page.transports
@@ -191,12 +243,269 @@ DetailPage {
     }
     Row {
         visible: page.transports.btHasRadio
-        name: qsTr("Bluetooth транспорт")
-        hint: qsTr("Доставка рядом без сети")
+        name: qsTr("Bluetooth")
+        hint: page.transports.btEnabled && !page.transports.btReady
+            ? qsTr("Включено, но эфир не поднялся — проверьте, что Bluetooth-адаптер включён")
+            : qsTr("Находит людей рядом по эфиру, вообще без сети")
+        hintColor: page.transports.btEnabled && !page.transports.btReady
+            ? Material.color(Material.Orange) : Material.foreground
 
         Switch {
             checked: page.transports.btEnabled
-            onToggled: page.tell(page.transports.setEnabled("bt", checked))
+            onToggled: {
+                if (!checked)
+                    return page.tell(page.transports.setEnabled("bt", false))
+                checked = false
+                confirm.title = qsTr("Bluetooth")
+                confirm.acceptText = qsTr("Включить")
+                confirm.ask([qsTr("Пока Bluetooth включён, компьютер постоянно объявляет себя в эфире и слушает его: любой рядом с Bluetooth-сканером видит, что здесь работает Ratatosk, — как в локальной сети, но без сети вовсе. Содержимое переписки эфиром не раскрывается.")],
+                    () => page.tell(page.transports.setEnabled("bt", true)))
+            }
+        }
+    }
+
+    // --- Меш ----------------------------------------------------------------------
+
+    Section { text: qsTr("Yggdrasil") }
+
+    Label {
+        Layout.fillWidth: true
+        text: qsTr("Меш-сеть: доставка за пределами локальной сети без серверов")
+        opacity: 0.7
+        font.pixelSize: 12
+        wrapMode: Text.Wrap
+    }
+    // Один выбор на три положения: режимы взаимоисключающи.
+    Flow {
+        Layout.fillWidth: true
+        spacing: 4
+
+        Repeater {
+            model: [
+                { mode: "off", name: qsTr("Выключен") },
+                { mode: "embedded", name: qsTr("Свой узел") },
+                { mode: "external", name: qsTr("Внешний демон") }
+            ]
+
+            delegate: RadioButton {
+                required property var modelData
+
+                text: modelData.name
+                checked: page.mesh.mode === modelData.mode
+                // Положение меняет ответ ядра, а не щелчок.
+                onClicked: {
+                    checked = Qt.binding(() => page.mesh.mode === modelData.mode)
+                    page.switchMesh(modelData.mode)
+                }
+            }
+        }
+    }
+    ColumnLayout {
+        Layout.fillWidth: true
+        Layout.leftMargin: 12
+        visible: page.mesh.mode !== "off"
+        spacing: 4
+
+        Label {
+            Layout.fillWidth: true
+            visible: page.mesh.key === ""
+            text: qsTr("Ключ узла не задан — меш не работает")
+            color: Material.color(Material.Orange)
+            font.pixelSize: 12
+            wrapMode: Text.Wrap
+        }
+        Label {
+            Layout.fillWidth: true
+            visible: page.mesh.address !== ""
+            text: qsTr("Адрес в меше: %1").arg(page.mesh.address)
+            textFormat: Text.PlainText
+            font.pixelSize: 12
+            wrapMode: Text.WrapAnywhere
+        }
+        Label {
+            Layout.fillWidth: true
+            visible: page.mesh.key !== ""
+            text: qsTr("Ключ узла: %1").arg(page.mesh.key)
+            textFormat: Text.PlainText
+            opacity: 0.7
+            font.pixelSize: 12
+            wrapMode: Text.WrapAnywhere
+        }
+        // Ключ внешнего демона называет человек; свой узел заводит его сам.
+        Button {
+            flat: true
+            visible: page.mesh.mode === "external"
+            text: qsTr("Задать ключ")
+            onClicked: keyDialog.open()
+        }
+
+        Label {
+            Layout.fillWidth: true
+            visible: page.mesh.mode === "embedded"
+            text: page.meshPeers.length === 0
+                ? qsTr("Пиры не заданы — узлу не с кем соединиться")
+                : page.mesh.aliveKnown
+                    ? qsTr("Пиры: %1 из %2 на связи").arg(page.meshAlive.filter(peer => peer[1] === "1").length).arg(page.meshAlive.length)
+                    : qsTr("Пиры: %1").arg(page.meshPeers.length)
+            color: page.meshPeers.length === 0 ? Material.color(Material.Orange) : Material.foreground
+            font.pixelSize: 12
+            wrapMode: Text.Wrap
+        }
+        Repeater {
+            model: page.mesh.mode === "embedded" ? page.meshAlive : []
+
+            delegate: Label {
+                required property var modelData
+
+                Layout.fillWidth: true
+                text: (modelData[1] === "1" ? "● " : "○ ") + modelData[0]
+                    + (modelData[2] === "1" ? " · " + qsTr("входящий") : "")
+                    + (modelData[1] === "1" ? " · " + qsTr("%1 мс").arg(modelData[3]) : "")
+                textFormat: Text.PlainText
+                opacity: modelData[1] === "1" ? 1 : 0.6
+                font.pixelSize: 12
+                elide: Text.ElideMiddle
+            }
+        }
+        Button {
+            flat: true
+            visible: page.mesh.mode === "embedded"
+            text: qsTr("Изменить пиров")
+            onClicked: peersDialog.open()
+        }
+    }
+
+    // --- Nostr ----------------------------------------------------------------------
+
+    Section { text: qsTr("Nostr") }
+
+    Row {
+        name: qsTr("Nostr")
+        hint: qsTr("Доставка через реле, когда собеседник не в сети")
+
+        Switch {
+            checked: page.nostr.enabled
+            onToggled: {
+                if (!checked)
+                    return page.tell(page.nostr.switchOn(false))
+                checked = false
+                confirm.title = qsTr("Nostr")
+                confirm.acceptText = qsTr("Включить")
+                confirm.ask([page.nostr.warning, page.nostr.noFilesNotice],
+                    () => page.tell(page.nostr.switchOn(true)))
+            }
+        }
+    }
+    ColumnLayout {
+        Layout.fillWidth: true
+        Layout.leftMargin: 12
+        visible: page.nostr.enabled
+        spacing: 4
+
+        Label {
+            Layout.fillWidth: true
+            visible: page.nostr.npub !== ""
+            text: qsTr("Ключ: %1").arg(page.nostr.npub)
+            textFormat: Text.PlainText
+            opacity: 0.7
+            font.pixelSize: 12
+            wrapMode: Text.WrapAnywhere
+        }
+        Label {
+            Layout.fillWidth: true
+            text: page.nostrRelays.length === 0
+                ? qsTr("Реле не заданы — ступень не работает")
+                : page.nostr.aliveKnown
+                    ? qsTr("Реле: %1 из %2 на связи").arg(page.nostrAlive.filter(relay => relay[1] === "1").length).arg(page.nostrAlive.length)
+                    : qsTr("Реле: %1").arg(page.nostrRelays.length)
+            color: page.nostrRelays.length === 0 ? Material.color(Material.Orange) : Material.foreground
+            font.pixelSize: 12
+            wrapMode: Text.Wrap
+        }
+        Repeater {
+            model: page.nostrAlive
+
+            delegate: Label {
+                required property var modelData
+
+                Layout.fillWidth: true
+                text: (modelData[1] === "1" ? "● " : "○ ") + modelData[0]
+                    + (modelData[2] !== "" ? " · " + modelData[2] : "")
+                textFormat: Text.PlainText
+                opacity: modelData[1] === "1" ? 1 : 0.6
+                font.pixelSize: 12
+                elide: Text.ElideMiddle
+            }
+        }
+        Label {
+            Layout.fillWidth: true
+            visible: page.nostr.advertised !== ""
+            text: qsTr("В карточку уходят первые %1: %2").arg(page.nostr.advertised.split("\n").length).arg(page.nostr.advertised.split("\n").join(", "))
+            textFormat: Text.PlainText
+            opacity: 0.7
+            font.pixelSize: 12
+            wrapMode: Text.WrapAnywhere
+        }
+        Button {
+            flat: true
+            text: qsTr("Изменить реле")
+            onClicked: relaysDialog.open()
+        }
+        Row {
+            name: qsTr("Мимо Tor")
+            hint: qsTr("Только там, где Tor недоступен")
+
+            Switch {
+                checked: page.nostr.direct
+                onToggled: {
+                    if (!checked)
+                        return page.tell(page.nostr.switchDirect(false))
+                    checked = false
+                    confirm.title = qsTr("Мимо Tor")
+                    confirm.acceptText = qsTr("Включить")
+                    confirm.ask([page.nostr.directWarning], () => page.tell(page.nostr.switchDirect(true)))
+                }
+            }
+        }
+    }
+
+    // --- Пределы отдачи -----------------------------------------------------------
+
+    Section { text: qsTr("Пределы отдачи") }
+
+    Label {
+        Layout.fillWidth: true
+        text: qsTr("Сколько блоков в минуту вы отдаёте: одному и всем вместе. Сервера здесь нет, значит ограничителя частоты нет ни у кого, кроме вас самих.")
+        opacity: 0.7
+        font.pixelSize: 12
+        wrapMode: Text.Wrap
+    }
+    RowLayout {
+        Layout.fillWidth: true
+        spacing: 12
+
+        Field {
+            id: perPeer
+            Layout.fillWidth: true
+            placeholderText: qsTr("Одному")
+            text: page.transports.givePerPeer
+            inputMethodHints: Qt.ImhDigitsOnly
+            validator: IntValidator { bottom: 0 }
+        }
+        Field {
+            id: total
+            Layout.fillWidth: true
+            placeholderText: qsTr("Всем")
+            text: page.transports.giveTotal
+            inputMethodHints: Qt.ImhDigitsOnly
+            validator: IntValidator { bottom: 0 }
+        }
+        Button {
+            flat: true
+            enabled: perPeer.acceptableInput && total.acceptableInput
+                && (Number(perPeer.text) !== page.transports.givePerPeer || Number(total.text) !== page.transports.giveTotal)
+            text: qsTr("Сохранить")
+            onClicked: page.tell(page.transports.setGivingLimits(Number(perPeer.text), Number(total.text)))
         }
     }
 
@@ -370,6 +679,108 @@ DetailPage {
                 text: qsTr("Удалить")
                 Material.foreground: Material.Red
                 DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
+            }
+        }
+    }
+
+    NoticeDialog {
+        id: confirm
+        onClosed: acceptText = qsTr("Продолжить")
+    }
+
+    LinesDialog {
+        id: peersDialog
+
+        title: qsTr("Пиры встроенного узла")
+        hint: qsTr("По одному на строку: tcp://узел:порт, tls://…, quic://… Пир видит, кто кому пишет в меше, — выбирайте тех, кому доверяете.")
+        lines: page.mesh.peers
+        apply: text => page.mesh.applyPeers(text)
+    }
+    LinesDialog {
+        id: relaysDialog
+
+        title: qsTr("Реле nostr")
+        hint: qsTr("По одному на строку: wss://relay.example (схему можно не писать). Несколько реле делят след переписки между собой. Открытый ws:// — только до этого компьютера.")
+        lines: page.nostr.relays
+        apply: text => page.nostr.applyRelays(text)
+    }
+
+    Dialog {
+        id: keyDialog
+
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(parent.width - 32, 480)
+        modal: true
+        title: qsTr("Ключ узла Yggdrasil")
+        onAboutToShow: {
+            keyField.text = page.mesh.key
+            keyRefusal.text = ""
+        }
+
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 8
+
+            Label {
+                Layout.fillWidth: true
+                text: qsTr("Открытый ключ вашего демона: поле key в выводе `yggdrasilctl getSelf`. Из адреса 200::/7 ключ вывести нельзя.")
+                wrapMode: Text.Wrap
+                opacity: 0.7
+                font.pixelSize: 12
+            }
+            Field {
+                id: keyField
+                Layout.fillWidth: true
+                placeholderText: qsTr("Ключ (64 hex-символа)")
+                font.family: "monospace"
+                font.pixelSize: 12
+                inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
+            }
+            Label {
+                id: keyRefusal
+                Layout.fillWidth: true
+                visible: text !== ""
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                color: Material.color(Material.Red)
+            }
+            Button {
+                flat: true
+                text: qsTr("Взять у yggdrasilctl")
+                onClicked: {
+                    keyRefusal.text = ""
+                    page.mesh.askDaemon()
+                }
+            }
+        }
+
+        footer: DialogButtonBox {
+            Button {
+                flat: true
+                visible: page.mesh.key !== ""
+                text: qsTr("Снять ключ")
+                Material.foreground: Material.Red
+                onClicked: {
+                    keyRefusal.text = page.mesh.applyKey("")
+                    if (keyRefusal.text === "")
+                        keyDialog.close()
+                }
+            }
+            Button {
+                flat: true
+                text: qsTr("Отмена")
+                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
+            }
+            Button {
+                flat: true
+                enabled: keyField.text.trim() !== ""
+                text: qsTr("Сохранить")
+                onClicked: {
+                    keyRefusal.text = page.mesh.applyKey(keyField.text)
+                    if (keyRefusal.text === "")
+                        keyDialog.close()
+                }
             }
         }
     }
