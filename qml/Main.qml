@@ -14,10 +14,78 @@ ApplicationWindow {
     Material.theme: Material.System
     Material.accent: Material.Teal
 
-    // Широкое окно показывает список и чат рядом, узкое — что-то одно.
+    // Широкое окно показывает список и открытое рядом, узкое — что-то одно.
     readonly property bool wide: width >= 720
-    property string openTitle: ""
-    readonly property bool chatOpen: messages.chatId !== ""
+
+    // Раздел слева и стопка открытого справа: верх стопки виден, «назад»
+    // снимает его. Раскладка рисуется прямо по этому состоянию.
+    property string section: "chats"
+    property var stack: []
+    readonly property var top: stack.length > 0 ? stack[stack.length - 1] : null
+    readonly property string topKind: top !== null ? top.kind : ""
+    readonly property bool chatOpen: topKind === "chat"
+    // Открытый чат так, как он числится в списке: имя, лицо, группа ли.
+    property var openChat: ({ title: "", avatar: "", group: false, joined: true })
+
+    function chatRow(chatId) {
+        const count = chats.rowCount(chats.index(-1, -1))
+        for (let at = 0; at < count; at++) {
+            const index = chats.index(at, 0)
+            if (chats.data(index, Qt.UserRole) === chatId)
+                return {
+                    title: chats.data(index, Qt.UserRole + 1),
+                    group: chats.data(index, Qt.UserRole + 4),
+                    avatar: chats.data(index, Qt.UserRole + 6),
+                    joined: chats.data(index, Qt.UserRole + 7)
+                }
+        }
+        return null
+    }
+    function refreshOpenChat() {
+        const row = messages.chatId !== "" ? chatRow(messages.chatId) : null
+        if (row !== null)
+            openChat = row
+    }
+    function show(newStack) {
+        stack = newStack
+        const chat = newStack.find(pane => pane.kind === "chat")
+        const wanted = chat !== undefined ? chat.chatId : ""
+        if (messages.chatId !== wanted)
+            messages.open(wanted)
+        refreshOpenChat()
+        if (topKind === "contact")
+            contactCard.load(top.chatId)
+        if (topKind === "group")
+            groupCard.load(top.chatId)
+    }
+    // Чат — с чистого листа: слева «Чаты», справа только он.
+    function openChatPane(chatId) {
+        section = "chats"
+        show([{ kind: "chat", chatId: chatId }])
+    }
+    // Карточка контакта: из списка контактов — с чистого листа, из чата —
+    // поверх него.
+    function openContact(chatId, fromChat) {
+        if (fromChat)
+            return show(stack.concat([{ kind: "contact", chatId: chatId }]))
+        section = "contacts"
+        show([{ kind: "contact", chatId: chatId }])
+    }
+    function openGroup(chatId) {
+        show(stack.concat([{ kind: "group", chatId: chatId }]))
+    }
+    function openProfile() {
+        show([{ kind: "profile" }])
+    }
+    function back() {
+        show(stack.slice(0, -1))
+    }
+
+    // Отказ ядра и его обязательные тексты — полоской внизу окна.
+    function toast(text) {
+        toastLabel.text = text
+        toastBar.open()
+    }
 
     // Экранная клавиатура идёт за фокусом: есть поле для ввода — показана,
     // фокус ушёл — спрятана.
@@ -49,17 +117,31 @@ ApplicationWindow {
         }
         function onReadyChanged() {
             root.creating = false
-            messages.open("")
+            root.section = "chats"
+            root.show([])
             chats.refresh()
+            contacts.refresh()
             if (Session.ready)
                 root.rehearse()
         }
+        function onRefused(reason) {
+            root.toast(reason)
+        }
+        function onTold(text) {
+            root.toast(text)
+        }
     }
 
-    ChatListModel { id: chats }
+    ChatListModel {
+        id: chats
+        onModelReset: root.refreshOpenChat()
+    }
+    ContactListModel { id: contacts }
+    ContactCard { id: contactCard }
+    GroupCard { id: groupCard }
     // Непрочитанное не копится в чате, который человек сейчас видит.
     readonly property string seenChat: Qt.application.state === Qt.ApplicationActive
-        && (wide || chatOpen) ? messages.chatId : ""
+        && chatOpen ? messages.chatId : ""
     onSeenChatChanged: chats.setActive(seenChat)
     MessageListModel { id: messages }
 
@@ -118,9 +200,7 @@ ApplicationWindow {
             sweep.start()
         if ((Session.shotPath === "" && !Session.bench) || chats.rowCount(chats.index(-1, -1)) === 0)
             return
-        const first = chats.index(0, 0)
-        root.openTitle = chats.data(first, Qt.UserRole + 1)
-        messages.open(chats.data(first, Qt.UserRole))
+        root.openChatPane(chats.data(chats.index(0, 0), Qt.UserRole))
         if (Session.shotSay !== "")
             messages.send(Session.shotSay, "")
     }
@@ -152,17 +232,50 @@ ApplicationWindow {
         spacing: 0
         visible: Session.ready
 
-        ChatListPage {
+        // --- Слева: список чатов или контактов и переключатель между ними.
+        ColumnLayout {
             Layout.fillHeight: true
             Layout.fillWidth: !root.wide
             Layout.preferredWidth: 320
-            visible: root.wide || !root.chatOpen
+            Layout.maximumWidth: root.wide ? 320 : -1
+            visible: root.wide || root.stack.length === 0
+            spacing: 0
 
-            model: chats
-            currentChatId: messages.chatId
-            onChatPicked: (chatId, title) => {
-                root.openTitle = title
-                messages.open(chatId)
+            ChatListPage {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                visible: root.section === "chats"
+
+                model: chats
+                currentChatId: root.chatOpen ? messages.chatId : ""
+                onChatPicked: chatId => root.openChatPane(chatId)
+                onProfileRequested: root.openProfile()
+                onAddContactRequested: addContact.open()
+                onCreateGroupRequested: createGroup.open()
+            }
+            ContactsPage {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                visible: root.section === "contacts"
+
+                model: contacts
+                currentChatId: root.topKind === "contact" ? root.top.chatId : ""
+                onContactPicked: chatId => root.openContact(chatId, false)
+                onAddRequested: addContact.open()
+            }
+            TabBar {
+                Layout.fillWidth: true
+                position: TabBar.Footer
+                currentIndex: root.section === "contacts" ? 1 : 0
+
+                TabButton {
+                    text: qsTr("Чаты")
+                    onClicked: root.section = "chats"
+                }
+                TabButton {
+                    text: qsTr("Контакты")
+                    onClicked: root.section = "contacts"
+                }
             }
         }
 
@@ -173,18 +286,86 @@ ApplicationWindow {
             color: Material.dividerColor
         }
 
-        ChatPage {
-            id: chatPage
-
+        // --- Справа: верх стопки.
+        Item {
             Layout.fillHeight: true
             Layout.fillWidth: true
-            visible: root.wide || root.chatOpen
+            visible: root.wide || root.stack.length > 0
 
-            model: messages
-            chats: chats
-            title: root.openTitle
-            showBack: !root.wide
-            onBack: messages.open("")
+            ChatPage {
+                id: chatPage
+
+                anchors.fill: parent
+                visible: root.chatOpen || root.stack.length === 0
+
+                model: messages
+                chats: chats
+                title: root.openChat.title
+                avatar: root.openChat.avatar
+                group: root.openChat.group
+                writable: root.openChat.joined
+                showBack: !root.wide
+                onBack: root.back()
+                onTitleClicked: root.openChat.group
+                    ? root.openGroup(messages.chatId)
+                    : root.openContact(messages.chatId, true)
+                onChatRequested: chatId => root.openChatPane(chatId)
+            }
+            ContactPage {
+                anchors.fill: parent
+                visible: root.topKind === "contact"
+
+                card: contactCard
+                chats: chats
+                showBack: !root.wide || root.stack.length > 1
+                onBack: root.back()
+                onChatRequested: chatId => root.openChatPane(chatId)
+                onGone: root.show([])
+            }
+            GroupPage {
+                anchors.fill: parent
+                visible: root.topKind === "group"
+
+                card: groupCard
+                contacts: contacts
+                showBack: !root.wide || root.stack.length > 1
+                onBack: root.back()
+                onChatRequested: chatId => root.openChatPane(chatId)
+            }
+            ProfilePage {
+                anchors.fill: parent
+                visible: root.topKind === "profile"
+
+                showBack: !root.wide
+                onBack: root.back()
+            }
+        }
+    }
+
+    AddContactDialog { id: addContact }
+    CreateGroupDialog { id: createGroup }
+
+    Popup {
+        id: toastBar
+
+        parent: Overlay.overlay
+        x: (parent.width - width) / 2
+        y: parent.height - height - 24
+        width: Math.min(parent.width - 32, 520)
+        padding: 12
+        focus: false
+        closePolicy: Popup.CloseOnPressOutside
+        onOpened: toastTimer.restart()
+
+        Timer {
+            id: toastTimer
+            interval: 8000
+            onTriggered: toastBar.close()
+        }
+        contentItem: Label {
+            id: toastLabel
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
         }
     }
 }

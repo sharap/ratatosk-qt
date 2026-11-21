@@ -26,6 +26,7 @@ struct Hub;
 impl EventObserver for Hub {
     // Зовётся с потока ядра. Подписчики сами переходят на поток Qt.
     fn on_event(&self, event: FfiEvent) {
+        crate::avatars::on_event(&event);
         if let Ok(mut subscribers) = SUBSCRIBERS.lock() {
             subscribers.retain(|subscriber| subscriber(&event));
         }
@@ -97,6 +98,7 @@ pub fn open(id: &[u8], pin: Option<String>, display_name: String) -> Result<(), 
 
 /// Закрывает аккаунт: ядро останавливается, когда уходит последняя ссылка.
 pub fn close() {
+    crate::avatars::clear();
     if let Some(core) = CORE.lock().unwrap().take() {
         if let Ok(registry) = registry() {
             let _ = registry.set_foreground(None);

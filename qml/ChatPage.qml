@@ -11,7 +11,13 @@ Page {
     // Список чатов — выбрать, куда переслать.
     property var chats: null
     property bool showBack: false
+    property string avatar: ""
+    property bool group: false
+    // Можно ли писать: вышедшему из группы переписка остаётся для чтения.
+    property bool writable: true
     signal back()
+    signal titleClicked()
+    signal chatRequested(string chatId)
 
     readonly property bool open: model !== null && model.chatId !== ""
 
@@ -130,11 +136,30 @@ Page {
                 font.pixelSize: 20
                 onClicked: page.back()
             }
-            Label {
+            // Заголовок ведёт к карточке контакта или к сведениям о группе.
+            ItemDelegate {
                 Layout.fillWidth: true
-                text: page.title
-                font.pixelSize: 18
-                elide: Text.ElideRight
+                Layout.fillHeight: true
+                focusPolicy: Qt.NoFocus
+                onClicked: page.titleClicked()
+
+                contentItem: RowLayout {
+                    spacing: 10
+
+                    Avatar {
+                        size: 34
+                        source: page.avatar
+                        name: page.title
+                        group: page.group
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        text: page.title
+                        textFormat: Text.PlainText
+                        font.pixelSize: 18
+                        elide: Text.ElideRight
+                    }
+                }
             }
         }
     }
@@ -404,6 +429,35 @@ Page {
                                 font.pixelSize: 11
                                 opacity: 0.7
                                 wrapMode: Text.WrapAnywhere
+                            }
+                            // Добавленный так человек остаётся непроверенным:
+                            // доверие к приславшему на него не переходит.
+                            Label {
+                                Layout.fillWidth: true
+                                visible: cardAdd.visible
+                                text: qsTr("Добавленный так человек остаётся непроверенным: сверить личность можно только при встрече.")
+                                wrapMode: Text.Wrap
+                                opacity: 0.7
+                                font.pixelSize: 11
+                            }
+                            Label {
+                                visible: row.card.split("\n")[3] === "1"
+                                text: qsTr("Это вы")
+                                opacity: 0.7
+                                font.pixelSize: 12
+                            }
+                            Button {
+                                id: cardAdd
+                                flat: true
+                                visible: row.card.split("\n")[2] === "0" && row.card.split("\n")[3] === "0"
+                                text: qsTr("Добавить в контакты")
+                                onClicked: page.tell(Session.addSharedContact(row.msgId))
+                            }
+                            Button {
+                                flat: true
+                                visible: row.card.split("\n")[2] === "1" && row.card.split("\n")[4] !== ""
+                                text: qsTr("Открыть переписку")
+                                onClicked: page.chatRequested(row.card.split("\n")[4])
                             }
                         }
 
@@ -819,10 +873,19 @@ Page {
                 }
             }
 
+            Label {
+                Layout.fillWidth: true
+                Layout.margins: 12
+                visible: !page.writable
+                text: qsTr("Вы вышли из группы. Переписка осталась только для чтения.")
+                wrapMode: Text.Wrap
+                opacity: 0.7
+            }
             RowLayout {
                 Layout.fillWidth: true
                 Layout.leftMargin: 8
                 Layout.rightMargin: 4
+                visible: page.writable
 
                 TextArea {
                     id: input

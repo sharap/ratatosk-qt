@@ -8,7 +8,10 @@ Page {
 
     property alias model: list.model
     property string currentChatId: ""
-    signal chatPicked(string chatId, string title)
+    signal chatPicked(string chatId)
+    signal profileRequested()
+    signal addContactRequested()
+    signal createGroupRequested()
 
     header: ToolBar {
         RowLayout {
@@ -18,18 +21,40 @@ Page {
 
             Label {
                 Layout.fillWidth: true
-                text: "Чаты"
+                text: qsTr("Чаты")
                 font.pixelSize: 20
                 elide: Text.ElideRight
             }
             ToolButton {
-                text: "Я"
-                onClicked: cardDialog.open()
+                focusPolicy: Qt.NoFocus
+                ToolTip.visible: hovered
+                ToolTip.text: qsTr("Профиль")
+                onClicked: page.profileRequested()
+
+                contentItem: Avatar {
+                    size: 30
+                    source: Session.avatar
+                    name: Session.displayName
+                }
             }
             ToolButton {
                 text: "+"
                 font.pixelSize: 22
-                onClicked: addDialog.open()
+                onClicked: addMenu.open()
+
+                Menu {
+                    id: addMenu
+                    y: parent.height
+
+                    MenuItem {
+                        text: qsTr("Добавить контакт")
+                        onTriggered: page.addContactRequested()
+                    }
+                    MenuItem {
+                        text: qsTr("Создать группу")
+                        onTriggered: page.createGroupRequested()
+                    }
+                }
             }
         }
     }
@@ -49,27 +74,21 @@ Page {
             required property double wallMs
             required property bool group
             required property int unread
+            required property string avatar
 
             width: ListView.view.width
             height: 68
             highlighted: chatId === page.currentChatId
-            onClicked: page.chatPicked(chatId, title)
+            onClicked: page.chatPicked(chatId)
 
             contentItem: RowLayout {
                 spacing: 12
 
-                Rectangle {
-                    Layout.preferredWidth: 44
-                    Layout.preferredHeight: 44
-                    radius: row.group ? 12 : 22
-                    color: Material.accent
-
-                    Label {
-                        anchors.centerIn: parent
-                        text: row.title.charAt(0).toUpperCase()
-                        color: "white"
-                        font.pixelSize: 18
-                    }
+                Avatar {
+                    size: 44
+                    source: row.avatar
+                    name: row.title
+                    group: row.group
                 }
 
                 ColumnLayout {
@@ -140,91 +159,5 @@ Page {
         wrapMode: Text.Wrap
         opacity: 0.6
         font.pixelSize: 11
-    }
-
-    Dialog {
-        id: addDialog
-
-        anchors.centerIn: parent
-        width: Math.min(parent.width - 32, 420)
-        modal: true
-        title: "Добавить контакт"
-        standardButtons: Dialog.Ok | Dialog.Cancel
-
-        onAboutToShow: {
-            uri.clear()
-            refusal.text = ""
-        }
-        onAccepted: {
-            const reason = Session.addContact(uri.text)
-            if (reason !== "") {
-                refusal.text = reason
-                open()
-            }
-        }
-
-        ColumnLayout {
-            anchors.fill: parent
-
-            TextField {
-                id: uri
-                Layout.fillWidth: true
-                placeholderText: "Ссылка контакта"
-                selectByMouse: true
-                persistentSelection: true
-
-                TextTools { edit: uri }
-            }
-            Label {
-                id: refusal
-                Layout.fillWidth: true
-                visible: text !== ""
-                wrapMode: Text.Wrap
-                color: Material.color(Material.Red)
-            }
-        }
-    }
-
-    Dialog {
-        id: cardDialog
-
-        anchors.centerIn: parent
-        width: Math.min(parent.width - 32, 420)
-        modal: true
-        title: "Моя ссылка"
-        standardButtons: Dialog.Close
-
-        ColumnLayout {
-            anchors.fill: parent
-
-            Label {
-                Layout.fillWidth: true
-                text: "Отпечаток: " + Session.fingerprint
-                wrapMode: Text.WrapAnywhere
-                opacity: 0.7
-            }
-            TextArea {
-                id: card
-
-                Layout.fillWidth: true
-                text: Session.contactUri
-                readOnly: true
-                selectByMouse: true
-                persistentSelection: true
-
-                wrapMode: TextEdit.WrapAnywhere
-
-                TextTools { edit: card }
-            }
-            Button {
-                Layout.alignment: Qt.AlignRight
-                flat: true
-                text: qsTr("Сменить аккаунт")
-                onClicked: {
-                    cardDialog.close()
-                    Session.logout()
-                }
-            }
-        }
     }
 }

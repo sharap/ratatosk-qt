@@ -294,7 +294,17 @@ pub fn to_plain(text: &str) -> String {
             Event::Text(text) | Event::Code(text) | Event::Html(text) | Event::InlineHtml(text) => {
                 push(&mut out, &text)
             }
-            Event::SoftBreak | Event::HardBreak | Event::End(_) => push(&mut out, " "),
+            Event::SoftBreak | Event::HardBreak => push(&mut out, " "),
+            // Граница блока — пробел; конец выделения внутри строки — нет,
+            // иначе перед запятой после «**жирно**» вставал бы пробел.
+            Event::End(
+                TagEnd::Paragraph
+                | TagEnd::Heading(_)
+                | TagEnd::Item
+                | TagEnd::CodeBlock
+                | TagEnd::TableCell
+                | TagEnd::BlockQuote(_),
+            ) => push(&mut out, " "),
             _ => {}
         }
     }
@@ -387,5 +397,6 @@ mod tests {
     fn plain_strips_markup() {
         assert_eq!(to_plain("# Заголовок\n**жирно** и `код` [ссылка](https://e.org)"), "Заголовок жирно и код ссылка");
         assert_eq!(to_plain("секрет ||вот он||"), "секрет ▒▒▒ ▒▒");
+        assert_eq!(to_plain("**жирно**, *курсив*, `код`."), "жирно, курсив, код.");
     }
 }

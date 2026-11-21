@@ -65,6 +65,45 @@ pub mod qobject {
 
     impl cxx_qt::Initialize for AccountListModel {}
 
+    // --- Контакты ------------------------------------------------------------
+
+    extern "RustQt" {
+        #[qobject]
+        #[base = QAbstractListModel]
+        #[qml_element]
+        type ContactListModel = super::ContactListModelRust;
+
+        #[qinvokable]
+        fn refresh(self: Pin<&mut ContactListModel>);
+
+        #[qinvokable]
+        #[cxx_override]
+        fn data(self: &ContactListModel, index: &QModelIndex, role: i32) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_override]
+        #[cxx_name = "roleNames"]
+        fn role_names(self: &ContactListModel) -> QHash_i32_QByteArray;
+
+        #[qinvokable]
+        #[cxx_override]
+        #[cxx_name = "rowCount"]
+        fn row_count(self: &ContactListModel, parent: &QModelIndex) -> i32;
+    }
+
+    unsafe extern "RustQt" {
+        #[inherit]
+        #[cxx_name = "beginResetModel"]
+        unsafe fn begin_reset_model(self: Pin<&mut ContactListModel>);
+
+        #[inherit]
+        #[cxx_name = "endResetModel"]
+        unsafe fn end_reset_model(self: Pin<&mut ContactListModel>);
+    }
+
+    impl cxx_qt::Threading for ContactListModel {}
+    impl cxx_qt::Initialize for ContactListModel {}
+
     // --- Список чатов -------------------------------------------------------
 
     extern "RustQt" {
@@ -247,7 +286,7 @@ use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{QByteArray, QHash, QHashPair_i32_QByteArray, QModelIndex, QString, QVariant, QVector};
 use ratatosk_ffi::{FfiAccount, FfiDeliveryStatus, FfiEvent, FfiMessage, RatatoskClient};
 
-use crate::{account, markup};
+use crate::{account, avatars, markup};
 
 /// `Qt::UserRole`: роли модели начинаются с него.
 const USER_ROLE: i32 = 0x0100;
@@ -309,9 +348,98 @@ impl qobject::AccountListModel {
     }
 }
 
+// --- Контакты ----------------------------------------------------------------
+
+const CONTACT_ROLES: [&str; 6] = ["chatId", "peerIk", "name", "verified", "online", "avatar"];
+
+struct ContactRow {
+    chat_id: String,
+    peer_ik: String,
+    name: String,
+    verified: bool,
+    online: bool,
+    avatar: String,
+}
+
+#[derive(Default)]
+pub struct ContactListModelRust {
+    rows: Vec<ContactRow>,
+}
+
+fn load_contacts() -> Vec<ContactRow> {
+    let Some(core) = account::core() else { return Vec::new() };
+    let mut rows: Vec<ContactRow> = core
+        .client
+        .contacts()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|contact| ContactRow {
+            chat_id: account::to_hex(&contact.chat_id),
+            peer_ik: account::to_hex(&contact.peer_ik),
+            avatar: if contact.has_avatar {
+                avatars::of_contact(&core.client, &contact.peer_ik)
+            } else {
+                String::new()
+            },
+            name: contact.local_name.unwrap_or(contact.display_name),
+            verified: contact.verified,
+            online: contact.seen_on_lan,
+        })
+        .collect();
+    rows.sort_by_cached_key(|row| row.name.to_lowercase());
+    rows
+}
+
+impl cxx_qt::Initialize for qobject::ContactListModel {
+    fn initialize(mut self: Pin<&mut Self>) {
+        let qt_thread = self.qt_thread();
+        account::subscribe(move |event| {
+            if matches!(event, FfiEvent::FileProgress { .. } | FfiEvent::FileSending { .. }) {
+                return true;
+            }
+            qt_thread.queue(|model| model.refresh()).is_ok()
+        });
+        self.as_mut().refresh();
+    }
+}
+
+impl qobject::ContactListModel {
+    pub fn refresh(mut self: Pin<&mut Self>) {
+        unsafe {
+            self.as_mut().begin_reset_model();
+            self.as_mut().rust_mut().rows = load_contacts();
+            self.as_mut().end_reset_model();
+        }
+    }
+
+    pub fn data(&self, index: &QModelIndex, role: i32) -> QVariant {
+        let Some(row) = self.rows.get(index.row() as usize) else {
+            return QVariant::default();
+        };
+        match role - USER_ROLE {
+            0 => text(&row.chat_id),
+            1 => text(&row.peer_ik),
+            2 => text(&row.name),
+            3 => QVariant::from(&row.verified),
+            4 => QVariant::from(&row.online),
+            5 => text(&row.avatar),
+            _ => QVariant::default(),
+        }
+    }
+
+    pub fn role_names(&self) -> QHash<QHashPair_i32_QByteArray> {
+        roles(&CONTACT_ROLES)
+    }
+
+    pub fn row_count(&self, _parent: &QModelIndex) -> i32 {
+        self.rows.len() as i32
+    }
+}
+
 // --- Список чатов -----------------------------------------------------------
 
-const CHAT_ROLES: [&str; 6] = ["chatId", "title", "preview", "wallMs", "group", "unread"];
+const CHAT_ROLES: [&str; 8] =
+    ["chatId", "title", "preview", "wallMs", "group", "unread", "avatar", "joined"];
 
 struct ChatRow {
     chat_id: String,
@@ -320,6 +448,9 @@ struct ChatRow {
     /// Время последнего сообщения, а без сообщений — появления чата.
     wall_ms: u64,
     group: bool,
+    avatar: String,
+    /// Можно ли писать: из группы можно выйти, и переписка остаётся.
+    joined: bool,
 }
 
 #[derive(Default)]
@@ -356,6 +487,12 @@ fn load_chats() -> Vec<ChatRow> {
             preview: preview(&message),
             wall_ms: message.map_or(contact.added_ms, |message| message.wall_ms),
             group: false,
+            avatar: if contact.has_avatar {
+                avatars::of_contact(client, &contact.peer_ik)
+            } else {
+                String::new()
+            },
+            joined: true,
         });
     }
     for group in client.groups().unwrap_or_default() {
@@ -366,6 +503,8 @@ fn load_chats() -> Vec<ChatRow> {
             preview: preview(&message),
             wall_ms: message.map_or(group.created_ms, |message| message.wall_ms),
             group: true,
+            avatar: if group.avatar_ms > 0 { avatars::of_group(client, &group.chat_id) } else { String::new() },
+            joined: group.joined,
         });
     }
     rows.sort_by(|a, b| b.wall_ms.cmp(&a.wall_ms));
@@ -437,6 +576,8 @@ impl qobject::ChatListModel {
             3 => QVariant::from(&(row.wall_ms as f64)),
             4 => QVariant::from(&row.group),
             5 => QVariant::from(&(self.unread.get(&row.chat_id).copied().unwrap_or(0) as i32)),
+            6 => text(&row.avatar),
+            7 => QVariant::from(&row.joined),
             _ => QVariant::default(),
         }
     }
@@ -881,8 +1022,17 @@ impl qobject::MessageListModel {
             17 => QVariant::from(&(raw.mine
                 && !raw.body.is_empty()
                 && now_ms().saturating_sub(raw.wall_ms) < ratatosk_ffi::max_edit_age_ms())),
+            // Карточка человека строками: имя, отпечаток, 1 — уже в контактах,
+            // 1 — это я, чат с ним (первые 16 байт ключа).
             18 => text(&raw.shared_contact.as_ref().map_or(String::new(), |card| {
-                format!("{}\n{}", card.display_name, card.fingerprint)
+                format!(
+                    "{}\n{}\n{}\n{}\n{}",
+                    card.display_name.replace('\n', " "),
+                    card.fingerprint.replace('\n', " "),
+                    u8::from(card.already_known),
+                    u8::from(card.mine),
+                    card.peer_ik.get(..16).map(account::to_hex).unwrap_or_default(),
+                )
             })),
             // Строка для цитаты и поля ответа: без разметки, спойлер закрыт.
             19 => text(&quote_of(raw).1),

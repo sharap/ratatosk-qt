@@ -28,6 +28,9 @@ pub mod qobject {
         #[qproperty(bool, pin_required, cxx_name = "pinRequired")]
         #[qproperty(QString, fingerprint)]
         #[qproperty(QString, contact_uri, cxx_name = "contactUri")]
+        // Имя, под которым меня видят другие, и моё фото.
+        #[qproperty(QString, display_name, cxx_name = "displayName")]
+        #[qproperty(QString, avatar)]
         #[qproperty(QString, error)]
         // Тексты ядра, которые клиент обязан показать дословно.
         #[qproperty(QString, notices)]
@@ -39,6 +42,12 @@ pub mod qobject {
         #[qproperty(QString, retraction_notice, cxx_name = "retractionNotice")]
         #[qproperty(QString, forward_notice, cxx_name = "forwardNotice")]
         #[qproperty(QString, waiting_notice, cxx_name = "waitingNotice")]
+        #[qproperty(QString, revocation_notice, cxx_name = "revocationNotice")]
+        #[qproperty(QString, eviction_notice, cxx_name = "evictionNotice")]
+        #[qproperty(QString, leave_notice, cxx_name = "leaveNotice")]
+        #[qproperty(QString, owner_leave_notice, cxx_name = "ownerLeaveNotice")]
+        #[qproperty(QString, group_join_notice, cxx_name = "groupJoinNotice")]
+        #[qproperty(i32, max_group_title, cxx_name = "maxGroupTitle")]
         // Предупреждение ядра о локальной сети: она пока включена всегда.
         #[qproperty(QString, lan_notice, cxx_name = "lanNotice")]
         // Снимок окна в файл и выход — чтобы проверить вёрстку без экрана
@@ -55,6 +64,15 @@ pub mod qobject {
         // в `RATATOSK_QT_BENCH`, иначе 5000.
         #[qproperty(i32, bench_ms, cxx_name = "benchMs")]
         type Session = super::SessionRust;
+
+        /// Ядро отвергло команду: показать обязательно — молчание после
+        /// нажатия человек прочтёт как поломку.
+        #[qsignal]
+        fn refused(self: Pin<&mut Session>, reason: QString);
+
+        /// Текст ядра, который клиент обязан показать дословно.
+        #[qsignal]
+        fn told(self: Pin<&mut Session>, text: QString);
 
         /// Список аккаунтов изменился: завели или стёрли.
         #[qsignal]
@@ -90,6 +108,33 @@ pub mod qobject {
         #[qinvokable]
         fn wipe(self: Pin<&mut Session>, id: &QString) -> QString;
 
+        /// Меняет имя, под которым меня видят. Другим оно станет видно
+        /// после следующего открытия аккаунта.
+        #[qinvokable]
+        #[cxx_name = "setName"]
+        fn set_name(self: Pin<&mut Session>, name: &QString);
+
+        /// Ставит своё фото из файла, подготовленного окном; пустой путь
+        /// убирает фото. Пустая строка в ответ — принято.
+        #[qinvokable]
+        #[cxx_name = "setAvatarFile"]
+        fn set_avatar_file(self: Pin<&mut Session>, path: &QString) -> QString;
+
+        /// Путь временного файла в каталоге приложения — окну, чтобы было
+        /// куда сохранить подготовленную картинку.
+        #[qinvokable]
+        #[cxx_name = "tempFile"]
+        fn temp_file(self: &Session, name: &QString) -> QString;
+
+        #[qinvokable]
+        #[cxx_name = "createGroup"]
+        fn create_group(self: &Session, title: &QString) -> QString;
+
+        /// Добавляет в контакты человека с карточки в сообщении.
+        #[qinvokable]
+        #[cxx_name = "addSharedContact"]
+        fn add_shared_contact(self: &Session, msg_id: &QString) -> QString;
+
         /// Добавляет контакт по ссылке. Пустая строка — получилось,
         /// иначе текст отказа.
         #[qinvokable]
@@ -116,7 +161,9 @@ use std::pin::Pin;
 use cxx_qt::Threading;
 use cxx_qt_lib::QString;
 
-use crate::{account, prefs};
+use ratatosk_ffi::FfiEvent;
+
+use crate::{account, avatars, prefs};
 
 /// Имя скрытого аккаунта на экране: своего у него нет — он вне реестра.
 const HIDDEN_LABEL: &str = "Скрытый аккаунт";
@@ -129,6 +176,8 @@ pub struct SessionRust {
     pin_required: bool,
     fingerprint: QString,
     contact_uri: QString,
+    display_name: QString,
+    avatar: QString,
     error: QString,
     notices: QString,
     no_pin_warning: QString,
@@ -137,6 +186,12 @@ pub struct SessionRust {
     retraction_notice: QString,
     forward_notice: QString,
     waiting_notice: QString,
+    revocation_notice: QString,
+    eviction_notice: QString,
+    leave_notice: QString,
+    owner_leave_notice: QString,
+    group_join_notice: QString,
+    max_group_title: i32,
     lan_notice: QString,
     shot_path: QString,
     shot_say: QString,
@@ -156,6 +211,8 @@ impl Default for SessionRust {
             pin_required: false,
             fingerprint: QString::default(),
             contact_uri: QString::default(),
+            display_name: QString::default(),
+            avatar: QString::default(),
             error: QString::from(&account::registry().err().unwrap_or_default()),
             notices: QString::from(&ratatosk_ffi::honest_notices().join("\n\n")),
             no_pin_warning: QString::from(&ratatosk_ffi::no_pin_warning()),
@@ -164,6 +221,12 @@ impl Default for SessionRust {
             retraction_notice: QString::from(&ratatosk_ffi::retraction_notice()),
             forward_notice: QString::from(&ratatosk_ffi::forward_notice()),
             waiting_notice: QString::from(&ratatosk_ffi::waiting_notice()),
+            revocation_notice: QString::from(&ratatosk_ffi::revocation_notice()),
+            eviction_notice: QString::from(&ratatosk_ffi::eviction_notice()),
+            leave_notice: QString::from(&ratatosk_ffi::leave_notice()),
+            owner_leave_notice: QString::from(&ratatosk_ffi::owner_leave_notice()),
+            group_join_notice: QString::from(&ratatosk_ffi::group_join_notice()),
+            max_group_title: ratatosk_ffi::max_group_title_chars() as i32,
             lan_notice: QString::from(&ratatosk_ffi::lan_warning()),
             shot_path: QString::from(&env("RATATOSK_QT_SHOT")),
             shot_say: QString::from(&env("RATATOSK_QT_SAY")),
@@ -184,6 +247,19 @@ fn name_key(id: &str) -> String {
 
 impl cxx_qt::Initialize for qobject::Session {
     fn initialize(self: Pin<&mut Self>) {
+        let qt_thread = self.qt_thread();
+        account::subscribe(move |event| match event {
+            FfiEvent::OwnAvatarChanged => qt_thread.queue(|session| session.reload_avatar()).is_ok(),
+            FfiEvent::CommandRefused { reason } => {
+                let reason = QString::from(reason);
+                qt_thread.queue(move |session| session.refused(reason)).is_ok()
+            }
+            FfiEvent::HonestNotice { text } => {
+                let text = QString::from(text);
+                qt_thread.queue(move |session| session.told(text)).is_ok()
+            }
+            _ => true,
+        });
         // Тот, кого открывали в прошлый раз, — сразу: у аккаунта без PIN это
         // открывает переписку, у остальных просит PIN на его экране.
         // Единственный аккаунт выбирать тоже не из чего.
@@ -262,6 +338,9 @@ impl qobject::Session {
                     self.as_mut().set_fingerprint(QString::from(&core.client.fingerprint()));
                     self.as_mut().set_contact_uri(QString::from(&core.client.my_contact_uri()));
                 }
+                let name = prefs::get(&name_key(&hex)).unwrap_or_else(|| self.selected_label.to_string());
+                self.as_mut().set_display_name(QString::from(&name));
+                self.as_mut().reload_avatar();
                 self.as_mut().set_pin_required(false);
                 self.as_mut().set_ready(true);
             }
@@ -332,6 +411,8 @@ impl qobject::Session {
         account::close();
         self.as_mut().set_fingerprint(QString::default());
         self.as_mut().set_contact_uri(QString::default());
+        self.as_mut().set_display_name(QString::default());
+        self.as_mut().set_avatar(QString::default());
         self.deselect();
     }
 
@@ -351,6 +432,70 @@ impl qobject::Session {
         }
         self.accounts_changed();
         QString::default()
+    }
+
+    fn reload_avatar(self: Pin<&mut Self>) {
+        let avatar = account::core().map(|core| avatars::mine(&core.client)).unwrap_or_default();
+        self.set_avatar(QString::from(&avatar));
+    }
+
+    pub fn set_name(mut self: Pin<&mut Self>, name: &QString) {
+        let name = name.to_string().trim().to_owned();
+        let hex = self.selected_id.to_string();
+        if name.is_empty() || hex.is_empty() {
+            return;
+        }
+        // Ядро берёт имя при открытии аккаунта: до тех пор оно лежит здесь.
+        prefs::set(&name_key(&hex), Some(&name));
+        self.as_mut().set_display_name(QString::from(&name));
+    }
+
+    pub fn set_avatar_file(mut self: Pin<&mut Self>, path: &QString) -> QString {
+        let Some(core) = account::core() else { return QString::from("аккаунт не открыт") };
+        let path = path.to_string();
+        let bytes = if path.is_empty() {
+            None
+        } else {
+            match avatars::take_picked(&path) {
+                Ok(bytes) => Some(bytes),
+                Err(refusal) => return QString::from(&refusal),
+            }
+        };
+        if let Err(error) = core.client.set_avatar(bytes) {
+            return QString::from(&error.to_string());
+        }
+        avatars::forget_mine();
+        self.as_mut().reload_avatar();
+        QString::default()
+    }
+
+    pub fn temp_file(&self, name: &QString) -> QString {
+        let dir = account::root().join("cache");
+        if let Err(error) = std::fs::create_dir_all(&dir) {
+            eprintln!("каталог временных файлов не создался: {error}");
+        }
+        // Имя — только последний компонент: путь наружу собрать нельзя.
+        let name = name.to_string();
+        let name = name.rsplit(['/', '\\']).next().unwrap_or("file");
+        QString::from(&*dir.join(name).to_string_lossy())
+    }
+
+    pub fn create_group(&self, title: &QString) -> QString {
+        let Some(core) = account::core() else { return QString::from("аккаунт не открыт") };
+        match core.client.create_group(title.to_string().trim().to_owned()) {
+            Ok(()) => QString::default(),
+            Err(error) => QString::from(&error.to_string()),
+        }
+    }
+
+    pub fn add_shared_contact(&self, msg_id: &QString) -> QString {
+        let (Some(core), Some(msg_id)) = (account::core(), account::from_hex(&msg_id.to_string())) else {
+            return QString::from("аккаунт не открыт");
+        };
+        match core.client.add_shared_contact(msg_id) {
+            Ok(()) => QString::default(),
+            Err(error) => QString::from(&error.to_string()),
+        }
     }
 
     pub fn keyboard(&self, visible: bool) {

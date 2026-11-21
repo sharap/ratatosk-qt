@@ -1,0 +1,194 @@
+import QtQuick
+import QtQuick.Controls.Material
+import QtQuick.Layouts
+import chat.ratatosk.qt
+
+// Профиль: как меня видят другие и чем со мной связаться.
+DetailPage {
+    id: page
+
+    function tell(refusal) {
+        notice.color = Material.color(Material.Red)
+        notice.text = refusal
+    }
+    function copy(text, said) {
+        clipboard.text = text
+        clipboard.selectAll()
+        clipboard.copy()
+        notice.color = Material.accent
+        notice.text = said
+    }
+
+    title: qsTr("Профиль")
+
+    TextEdit { id: clipboard; visible: false }
+
+    Avatar {
+        Layout.alignment: Qt.AlignHCenter
+        size: 128
+        source: Session.avatar
+        name: Session.displayName
+    }
+    RowLayout {
+        Layout.alignment: Qt.AlignHCenter
+
+        Button {
+            flat: true
+            text: qsTr("Сменить картинку")
+            onClicked: picker.open()
+        }
+        Button {
+            flat: true
+            visible: Session.avatar !== ""
+            text: qsTr("Удалить фото")
+            onClicked: page.tell(Session.setAvatarFile(""))
+        }
+    }
+
+    Label {
+        id: notice
+
+        Layout.fillWidth: true
+        visible: text !== ""
+        horizontalAlignment: Text.AlignHCenter
+        wrapMode: Text.Wrap
+    }
+
+    Label {
+        text: qsTr("Отображаемое имя")
+        opacity: 0.6
+        font.pixelSize: 12
+    }
+    RowLayout {
+        Layout.fillWidth: true
+
+        Label {
+            Layout.fillWidth: true
+            text: Session.displayName
+            textFormat: Text.PlainText
+            font.pixelSize: 18
+            wrapMode: Text.Wrap
+        }
+        Button {
+            flat: true
+            text: qsTr("Изменить")
+            onClicked: rename.open()
+        }
+    }
+    Label {
+        id: restartNote
+
+        Layout.fillWidth: true
+        visible: false
+        text: qsTr("Примечание: смена имени станет видна другим после перезапуска приложения.")
+        wrapMode: Text.Wrap
+        opacity: 0.7
+        font.pixelSize: 12
+    }
+
+    Label {
+        Layout.topMargin: 8
+        text: qsTr("Отпечаток (IK)")
+        opacity: 0.6
+        font.pixelSize: 12
+    }
+    Label {
+        Layout.fillWidth: true
+        text: Session.fingerprint
+        textFormat: Text.PlainText
+        font.family: "monospace"
+        wrapMode: Text.WrapAnywhere
+    }
+    RowLayout {
+        Layout.fillWidth: true
+        spacing: 8
+
+        Button {
+            flat: true
+            text: qsTr("Копировать")
+            onClicked: page.copy(Session.fingerprint, "")
+        }
+        Item { Layout.fillWidth: true }
+        // Ссылку — в буфер только по явной просьбе: в ней мои адреса.
+        Button {
+            highlighted: true
+            text: qsTr("Копировать ссылку")
+            onClicked: Session.contactUri !== ""
+                ? page.copy(Session.contactUri, qsTr("Ссылка скопирована"))
+                : page.tell(qsTr("Не удалось получить ссылку"))
+        }
+    }
+
+    Label {
+        Layout.fillWidth: true
+        Layout.topMargin: 16
+        text: qsTr("Важные уведомления безопасности")
+        font.bold: true
+        wrapMode: Text.Wrap
+    }
+    Label {
+        Layout.fillWidth: true
+        text: Session.notices
+        textFormat: Text.PlainText
+        wrapMode: Text.Wrap
+        opacity: 0.7
+        font.pixelSize: 12
+    }
+
+    Button {
+        Layout.fillWidth: true
+        Layout.topMargin: 8
+        flat: true
+        text: qsTr("Сменить аккаунт")
+        onClicked: Session.logout()
+    }
+
+    AvatarPicker {
+        id: picker
+
+        apply: path => Session.setAvatarFile(path)
+        onRefused: reason => page.tell(reason)
+    }
+
+    Dialog {
+        id: rename
+
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(parent.width - 32, 420)
+        modal: true
+        title: qsTr("Отображаемое имя")
+        onAboutToShow: newName.text = Session.displayName
+        onOpened: newName.forceActiveFocus()
+        onAccepted: {
+            if (newName.text.trim() !== Session.displayName) {
+                Session.setName(newName.text)
+                restartNote.visible = true
+            }
+        }
+
+        ColumnLayout {
+            anchors.fill: parent
+
+            Field {
+                id: newName
+                Layout.fillWidth: true
+                onAccepted: if (text.trim() !== "") rename.accept()
+            }
+        }
+
+        footer: DialogButtonBox {
+            Button {
+                flat: true
+                text: qsTr("Отмена")
+                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
+            }
+            Button {
+                flat: true
+                enabled: newName.text.trim() !== ""
+                text: qsTr("Сохранить")
+                DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
+            }
+        }
+    }
+}

@@ -9,10 +9,20 @@ fn main() {
                 "qml/OnboardingPage.qml",
                 "qml/UnlockPage.qml",
                 "qml/AccountsPage.qml",
+                "qml/Avatar.qml",
+                "qml/AddContactDialog.qml",
+                "qml/CreateGroupDialog.qml",
+                "qml/PickChatDialog.qml",
+                "qml/AvatarPicker.qml",
+                "qml/DetailPage.qml",
+                "qml/ContactsPage.qml",
+                "qml/ContactPage.qml",
+                "qml/GroupPage.qml",
+                "qml/ProfilePage.qml",
             ]),
     )
     .qt_module("Quick")
     .qt_module("QuickControls2")
-    .files(["src/models.rs", "src/session.rs"])
+    .files(["src/models.rs", "src/session.rs", "src/cards.rs"])
     .build();
 }
