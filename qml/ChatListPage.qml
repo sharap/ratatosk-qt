@@ -109,7 +109,7 @@ Page {
             wrapMode: Text.Wrap
             opacity: 0.7
             text: Session.error !== ""
-                ? "Аккаунт не открылся: " + Session.error
+                ? Session.error
                 : "Чатов пока нет. Добавьте контакт по ссылке — кнопка «+»."
         }
     }
@@ -192,8 +192,18 @@ Page {
                 selectByMouse: true
                 persistentSelection: true
 
-                TextTools { edit: card }
                 wrapMode: TextEdit.WrapAnywhere
+
+                TextTools { edit: card }
+            }
+            Button {
+                Layout.alignment: Qt.AlignRight
+                flat: true
+                text: qsTr("Сменить аккаунт")
+                onClicked: {
+                    cardDialog.close()
+                    Session.logout()
+                }
             }
         }
     }

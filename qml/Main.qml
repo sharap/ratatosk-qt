@@ -29,6 +29,33 @@ ApplicationWindow {
         keyboard((item instanceof TextInput || item instanceof TextEdit) && !item.readOnly)
     }
 
+    // Экран входа: создание, если аккаунтов нет или попросили новый;
+    // выбранный аккаунт — его открытие; иначе список.
+    property bool creating: false
+    property int accountCount: accounts.rowCount(accounts.index(-1, -1))
+    readonly property string entry: Session.ready ? ""
+        : (creating || accountCount === 0) && Session.selectedId === "" ? "create"
+        : Session.selectedId !== "" ? "unlock"
+        : "accounts"
+
+    AccountListModel {
+        id: accounts
+        onModelReset: root.accountCount = rowCount(index(-1, -1))
+    }
+    Connections {
+        target: Session
+        function onAccountsChanged() {
+            accounts.refresh()
+        }
+        function onReadyChanged() {
+            root.creating = false
+            messages.open("")
+            chats.refresh()
+            if (Session.ready)
+                root.rehearse()
+        }
+    }
+
     ChatListModel { id: chats }
     MessageListModel { id: messages }
 
@@ -36,7 +63,9 @@ ApplicationWindow {
     Timer {
         interval: 1500
         running: Session.shotPath !== ""
-        onTriggered: panes.grabToImage(result => {
+        onTriggered: (root.entry === "create" ? createPage
+            : root.entry === "unlock" ? unlockPage
+            : root.entry === "accounts" ? accountsPage : panes).grabToImage(result => {
             result.saveToFile(Session.shotPath)
             Qt.quit()
         })
@@ -55,12 +84,12 @@ ApplicationWindow {
         ScriptAction { script: { frames.times = []; frames.start() } }
         NumberAnimation {
             target: chatPage.view; property: "contentY"
-            to: chatPage.view.originY; duration: 5000
+            to: chatPage.view.originY; duration: Session.benchMs
         }
         NumberAnimation {
             target: chatPage.view; property: "contentY"
             to: chatPage.view.originY + chatPage.view.contentHeight - chatPage.view.height
-            duration: 5000
+            duration: Session.benchMs
         }
         ScriptAction {
             script: {
@@ -71,13 +100,16 @@ ApplicationWindow {
                 Session.report("прокрутка: кадров " + t.length
                     + ", в среднем " + (sum / t.length).toFixed(1) + " мс (" + (1000 * t.length / sum).toFixed(0) + " к/с)"
                     + ", медиана " + at(0.5) + ", 95% " + at(0.95) + ", худший " + at(1) + " мс"
+                    + "; проход " + Session.benchMs + " мс"
                     + "; строк " + chatPage.view.count + ", окно " + root.width + "×" + root.height)
                 Qt.quit()
             }
         }
     }
 
-    Component.onCompleted: {
+    // Проверка без экрана и замер: открыть первый чат, как только аккаунт
+    // открылся.
+    function rehearse() {
         if (Session.bench)
             sweep.start()
         if ((Session.shotPath === "" && !Session.bench) || chats.rowCount(chats.index(-1, -1)) === 0)
@@ -89,11 +121,32 @@ ApplicationWindow {
             messages.send(Session.shotSay)
     }
 
+    OnboardingPage {
+        id: createPage
+        anchors.fill: parent
+        visible: root.entry === "create"
+        canCancel: root.accountCount > 0
+        onCancelled: root.creating = false
+    }
+    UnlockPage {
+        id: unlockPage
+        anchors.fill: parent
+        visible: root.entry === "unlock"
+    }
+    AccountsPage {
+        id: accountsPage
+        anchors.fill: parent
+        visible: root.entry === "accounts"
+        model: accounts
+        onCreateRequested: root.creating = true
+    }
+
     RowLayout {
         id: panes
 
         anchors.fill: parent
         spacing: 0
+        visible: Session.ready
 
         ChatListPage {
             Layout.fillHeight: true

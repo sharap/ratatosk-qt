@@ -3,6 +3,7 @@
 mod account;
 mod models;
 mod osk;
+mod prefs;
 mod seed;
 mod session;
 
@@ -28,8 +29,9 @@ fn main() {
     }
 
     let started = Instant::now();
-    account::init();
-    eprintln!("ядро открыто за {} мс", started.elapsed().as_millis());
+    if let Err(error) = account::registry() {
+        eprintln!("реестр аккаунтов не открылся: {error}");
+    }
 
     let mut app = QGuiApplication::new();
     QQuickStyle::set_style(&QString::from("Material"));

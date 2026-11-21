@@ -1,4 +1,8 @@
-//! То, что экрану нужно знать об аккаунте целиком: кто я и открылся ли.
+//! Вход в приложение и то, что экрану нужно знать об аккаунте целиком:
+//! кто выбран, открылся ли, чем его открывать.
+//!
+//! Открытие идёт на своём потоке: с PIN ключ выводится Argon2id, а это
+//! секунды, и окно на это время застывать не должно.
 
 #[cxx_qt::bridge]
 pub mod qobject {
@@ -11,10 +15,24 @@ pub mod qobject {
         #[qobject]
         #[qml_element]
         #[qml_singleton]
+        // Аккаунт открыт, можно показывать переписку.
+        #[qproperty(bool, ready)]
+        // Идёт открытие или поиск скрытого аккаунта.
+        #[qproperty(bool, opening)]
+        // Выбранный на экране входа аккаунт; пусто — никто не выбран.
+        #[qproperty(QString, selected_id, cxx_name = "selectedId")]
+        #[qproperty(QString, selected_label, cxx_name = "selectedLabel")]
+        // Тихая попытка открыть не удалась — нужен PIN. Пока `false`,
+        // спрашивать нечего: у аккаунта без PIN поле было бы вопросом
+        // о том, чего нет.
+        #[qproperty(bool, pin_required, cxx_name = "pinRequired")]
         #[qproperty(QString, fingerprint)]
         #[qproperty(QString, contact_uri, cxx_name = "contactUri")]
         #[qproperty(QString, error)]
-        // Предупреждение ядра о локальной сети: она у пробы включена всегда.
+        // Тексты ядра, которые клиент обязан показать дословно.
+        #[qproperty(QString, notices)]
+        #[qproperty(QString, no_pin_warning, cxx_name = "noPinWarning")]
+        // Предупреждение ядра о локальной сети: она пока включена всегда.
         #[qproperty(QString, lan_notice, cxx_name = "lanNotice")]
         // Снимок окна в файл и выход — чтобы проверить вёрстку без экрана
         // (`RATATOSK_QT_SHOT`, ширина — `RATATOSK_QT_WIDTH`). С `RATATOSK_QT_SAY`
@@ -26,7 +44,44 @@ pub mod qobject {
         // Замер плавности (`RATATOSK_QT_BENCH=1`): окно само прокручивает
         // первый чат и печатает время кадров.
         #[qproperty(bool, bench)]
+        // Сколько миллисекунд длится проход в одну сторону: число больше 1
+        // в `RATATOSK_QT_BENCH`, иначе 5000.
+        #[qproperty(i32, bench_ms, cxx_name = "benchMs")]
         type Session = super::SessionRust;
+
+        /// Список аккаунтов изменился: завели или стёрли.
+        #[qsignal]
+        #[cxx_name = "accountsChanged"]
+        fn accounts_changed(self: Pin<&mut Session>);
+
+        /// Выбирает аккаунт на экране входа и пробует открыть его без PIN.
+        #[qinvokable]
+        fn select(self: Pin<&mut Session>, id: &QString, label: &QString);
+
+        /// Снимает выбор: назад к списку аккаунтов.
+        #[qinvokable]
+        fn deselect(self: Pin<&mut Session>);
+
+        /// Открывает выбранный аккаунт этим PIN.
+        #[qinvokable]
+        fn unlock(self: Pin<&mut Session>, pin: &QString);
+
+        /// Заводит аккаунт и открывает его. Пустой PIN — без PIN.
+        #[qinvokable]
+        fn create(self: Pin<&mut Session>, label: &QString, name: &QString, pin: &QString);
+
+        /// Ищет скрытый аккаунт по PIN и открывает его.
+        #[qinvokable]
+        #[cxx_name = "findHidden"]
+        fn find_hidden(self: Pin<&mut Session>, pin: &QString);
+
+        /// Закрывает открытый аккаунт: назад к экрану входа.
+        #[qinvokable]
+        fn logout(self: Pin<&mut Session>);
+
+        /// Стирает аккаунт. Пустая строка — получилось, иначе текст отказа.
+        #[qinvokable]
+        fn wipe(self: Pin<&mut Session>, id: &QString) -> QString;
 
         /// Добавляет контакт по ссылке. Пустая строка — получилось,
         /// иначе текст отказа.
@@ -44,48 +99,243 @@ pub mod qobject {
         #[qinvokable]
         fn keyboard(self: &Session, visible: bool);
     }
+
+    impl cxx_qt::Threading for Session {}
+    impl cxx_qt::Initialize for Session {}
 }
 
+use std::pin::Pin;
+
+use cxx_qt::Threading;
 use cxx_qt_lib::QString;
 
-use crate::account;
+use crate::{account, prefs};
+
+/// Имя скрытого аккаунта на экране: своего у него нет — он вне реестра.
+const HIDDEN_LABEL: &str = "Скрытый аккаунт";
 
 pub struct SessionRust {
+    ready: bool,
+    opening: bool,
+    selected_id: QString,
+    selected_label: QString,
+    pin_required: bool,
     fingerprint: QString,
     contact_uri: QString,
     error: QString,
+    notices: QString,
+    no_pin_warning: QString,
     lan_notice: QString,
     shot_path: QString,
     shot_say: QString,
     shot_width: i32,
     bench: bool,
+    bench_ms: i32,
 }
 
 impl Default for SessionRust {
     fn default() -> Self {
-        let (fingerprint, contact_uri, error) = match account::core() {
-            Some(core) => (core.client.fingerprint(), core.client.my_contact_uri(), String::new()),
-            None => (
-                String::new(),
-                String::new(),
-                account::open_error().unwrap_or_else(|| "аккаунт не открыт".to_owned()),
-            ),
-        };
         let env = |name: &str| std::env::var(name).unwrap_or_default();
         Self {
-            fingerprint: QString::from(&fingerprint),
-            contact_uri: QString::from(&contact_uri),
-            error: QString::from(&error),
+            ready: false,
+            opening: false,
+            selected_id: QString::default(),
+            selected_label: QString::default(),
+            pin_required: false,
+            fingerprint: QString::default(),
+            contact_uri: QString::default(),
+            error: QString::from(&account::registry().err().unwrap_or_default()),
+            notices: QString::from(&ratatosk_ffi::honest_notices().join("\n\n")),
+            no_pin_warning: QString::from(&ratatosk_ffi::no_pin_warning()),
             lan_notice: QString::from(&ratatosk_ffi::lan_warning()),
             shot_path: QString::from(&env("RATATOSK_QT_SHOT")),
             shot_say: QString::from(&env("RATATOSK_QT_SAY")),
             shot_width: env("RATATOSK_QT_WIDTH").parse().unwrap_or(0),
             bench: !env("RATATOSK_QT_BENCH").is_empty(),
+            bench_ms: env("RATATOSK_QT_BENCH").parse().ok().filter(|ms| *ms > 1).unwrap_or(5000),
+        }
+    }
+}
+
+fn needs_pin_key(id: &str) -> String {
+    format!("needs_pin.{id}")
+}
+
+fn name_key(id: &str) -> String {
+    format!("name.{id}")
+}
+
+impl cxx_qt::Initialize for qobject::Session {
+    fn initialize(self: Pin<&mut Self>) {
+        // Тот, кого открывали в прошлый раз, — сразу: у аккаунта без PIN это
+        // открывает переписку, у остальных просит PIN на его экране.
+        // Единственный аккаунт выбирать тоже не из чего.
+        let accounts = account::accounts();
+        let last = prefs::get("last");
+        let pick = accounts
+            .iter()
+            .find(|account| Some(account::to_hex(&account.id)) == last)
+            .or(if accounts.len() == 1 { accounts.first() } else { None });
+        if let Some(account) = pick {
+            let id = QString::from(&account::to_hex(&account.id));
+            self.select(&id, &QString::from(&account.label));
         }
     }
 }
 
 impl qobject::Session {
+    pub fn select(mut self: Pin<&mut Self>, id: &QString, label: &QString) {
+        self.as_mut().set_selected_id(id.clone());
+        self.as_mut().set_selected_label(label.clone());
+        self.as_mut().set_error(QString::default());
+        // Подсказка избавляет от бессмысленного счёта Argon2id там, где PIN
+        // уже спрашивали в прошлый раз.
+        let hinted = prefs::get(&needs_pin_key(&id.to_string())).is_some();
+        self.as_mut().set_pin_required(hinted);
+        if !hinted {
+            self.start_open(None, true);
+        }
+    }
+
+    pub fn deselect(mut self: Pin<&mut Self>) {
+        self.as_mut().set_selected_id(QString::default());
+        self.as_mut().set_selected_label(QString::default());
+        self.as_mut().set_pin_required(false);
+        self.as_mut().set_error(QString::default());
+    }
+
+    pub fn unlock(self: Pin<&mut Self>, pin: &QString) {
+        let pin = pin.to_string();
+        self.start_open(if pin.is_empty() { None } else { Some(pin) }, false);
+    }
+
+    /// Открывает выбранный аккаунт на своём потоке.
+    ///
+    /// `silent` — попытка «а вдруг PIN не нужен»: её неудача — не ошибка,
+    /// а ответ «спросить PIN», и говорить о ней человеку нечего.
+    fn start_open(mut self: Pin<&mut Self>, pin: Option<String>, silent: bool) {
+        let hex = self.selected_id.to_string();
+        let Some(id) = account::from_hex(&hex).filter(|id| !id.is_empty()) else { return };
+        if self.opening {
+            return;
+        }
+        let label = self.selected_label.to_string();
+        self.as_mut().set_opening(true);
+        self.as_mut().set_error(QString::default());
+        let qt_thread = self.qt_thread();
+        std::thread::spawn(move || {
+            let name = prefs::get(&name_key(&hex)).unwrap_or(label);
+            let had_pin = pin.is_some();
+            let result = account::open(&id, pin, name);
+            let _ = qt_thread.queue(move |session| session.opened(hex, had_pin, silent, result));
+        });
+    }
+
+    fn opened(mut self: Pin<&mut Self>, hex: String, had_pin: bool, silent: bool, result: Result<(), String>) {
+        self.as_mut().set_opening(false);
+        // Пока открывали, человек мог уйти с экрана этого аккаунта.
+        let still_wanted = self.selected_id.to_string() == hex;
+        match result {
+            Ok(()) if !still_wanted => account::close(),
+            Ok(()) => {
+                prefs::set("last", Some(&hex));
+                // Открылся без PIN — в следующий раз и спрашивать не будем.
+                prefs::set(&needs_pin_key(&hex), had_pin.then_some("1"));
+                if let Some(core) = account::core() {
+                    self.as_mut().set_fingerprint(QString::from(&core.client.fingerprint()));
+                    self.as_mut().set_contact_uri(QString::from(&core.client.my_contact_uri()));
+                }
+                self.as_mut().set_pin_required(false);
+                self.as_mut().set_ready(true);
+            }
+            Err(_) if !still_wanted => {}
+            Err(_) if silent => {
+                // Не подошло — значит PIN всё-таки есть. Это не ошибка.
+                prefs::set(&needs_pin_key(&hex), Some("1"));
+                self.as_mut().set_pin_required(true);
+            }
+            Err(error) => {
+                let error = if error.trim().is_empty() { "Не удалось открыть аккаунт".to_owned() } else { error };
+                self.as_mut().set_error(QString::from(&error));
+            }
+        }
+    }
+
+    pub fn create(mut self: Pin<&mut Self>, label: &QString, name: &QString, pin: &QString) {
+        if self.opening {
+            return;
+        }
+        let account = match account::create(label.to_string().trim().to_owned()) {
+            Ok(account) => account,
+            Err(error) => {
+                let error = format!("Не удалось создать аккаунт: {error}");
+                return self.set_error(QString::from(&error));
+            }
+        };
+        let hex = account::to_hex(&account.id);
+        prefs::set(&name_key(&hex), Some(name.to_string().trim()));
+        self.as_mut().accounts_changed();
+        self.as_mut().set_selected_id(QString::from(&hex));
+        self.as_mut().set_selected_label(QString::from(&account.label));
+        self.as_mut().set_pin_required(false);
+        let pin = pin.to_string();
+        self.start_open(if pin.is_empty() { None } else { Some(pin) }, false);
+    }
+
+    pub fn find_hidden(mut self: Pin<&mut Self>, pin: &QString) {
+        if self.opening {
+            return;
+        }
+        let pin = pin.to_string();
+        self.as_mut().set_opening(true);
+        self.as_mut().set_error(QString::default());
+        let qt_thread = self.qt_thread();
+        std::thread::spawn(move || {
+            let found = account::find_hidden(pin.clone());
+            let _ = qt_thread.queue(move |mut session| {
+                session.as_mut().set_opening(false);
+                match found {
+                    Ok(Some(id)) => {
+                        // Найденный открывается тем же PIN — второй раз не спрашиваем.
+                        session.as_mut().set_selected_id(QString::from(&account::to_hex(&id)));
+                        session.as_mut().set_selected_label(QString::from(HIDDEN_LABEL));
+                        session.as_mut().set_pin_required(true);
+                        session.start_open(Some(pin), false);
+                    }
+                    Ok(None) => session.set_error(QString::from("С таким PIN скрытого аккаунта нет")),
+                    Err(error) => session.set_error(QString::from(&error)),
+                }
+            });
+        });
+    }
+
+    pub fn logout(mut self: Pin<&mut Self>) {
+        // Сначала экран: модели перестают ходить в ядро, потом оно уходит.
+        self.as_mut().set_ready(false);
+        account::close();
+        self.as_mut().set_fingerprint(QString::default());
+        self.as_mut().set_contact_uri(QString::default());
+        self.deselect();
+    }
+
+    pub fn wipe(mut self: Pin<&mut Self>, id: &QString) -> QString {
+        let hex = id.to_string();
+        let Some(id) = account::from_hex(&hex) else { return QString::from("неверный идентификатор") };
+        if let Err(error) = account::wipe(&id) {
+            return QString::from(&format!("Не удалось удалить аккаунт: {error}"));
+        }
+        prefs::set(&needs_pin_key(&hex), None);
+        prefs::set(&name_key(&hex), None);
+        if prefs::get("last").as_deref() == Some(hex.as_str()) {
+            prefs::set("last", None);
+        }
+        if self.selected_id.to_string() == hex {
+            self.as_mut().deselect();
+        }
+        self.accounts_changed();
+        QString::default()
+    }
+
     pub fn keyboard(&self, visible: bool) {
         crate::osk::set_visible(visible);
     }

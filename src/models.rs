@@ -27,6 +27,44 @@ pub mod qobject {
         type QVector_i32 = cxx_qt_lib::QVector<i32>;
     }
 
+    // --- Аккаунты на экране входа ------------------------------------------
+
+    extern "RustQt" {
+        #[qobject]
+        #[base = QAbstractListModel]
+        #[qml_element]
+        type AccountListModel = super::AccountListModelRust;
+
+        #[qinvokable]
+        fn refresh(self: Pin<&mut AccountListModel>);
+
+        #[qinvokable]
+        #[cxx_override]
+        fn data(self: &AccountListModel, index: &QModelIndex, role: i32) -> QVariant;
+
+        #[qinvokable]
+        #[cxx_override]
+        #[cxx_name = "roleNames"]
+        fn role_names(self: &AccountListModel) -> QHash_i32_QByteArray;
+
+        #[qinvokable]
+        #[cxx_override]
+        #[cxx_name = "rowCount"]
+        fn row_count(self: &AccountListModel, parent: &QModelIndex) -> i32;
+    }
+
+    unsafe extern "RustQt" {
+        #[inherit]
+        #[cxx_name = "beginResetModel"]
+        unsafe fn begin_reset_model(self: Pin<&mut AccountListModel>);
+
+        #[inherit]
+        #[cxx_name = "endResetModel"]
+        unsafe fn end_reset_model(self: Pin<&mut AccountListModel>);
+    }
+
+    impl cxx_qt::Initialize for AccountListModel {}
+
     // --- Список чатов -------------------------------------------------------
 
     extern "RustQt" {
@@ -147,7 +185,7 @@ use std::pin::Pin;
 
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{QByteArray, QHash, QHashPair_i32_QByteArray, QModelIndex, QString, QVariant, QVector};
-use ratatosk_ffi::{FfiDeliveryStatus, FfiEvent, FfiMessage};
+use ratatosk_ffi::{FfiAccount, FfiDeliveryStatus, FfiEvent, FfiMessage};
 
 use crate::account;
 
@@ -164,6 +202,51 @@ fn roles(names: &[&str]) -> QHash<QHashPair_i32_QByteArray> {
 
 fn text(value: &str) -> QVariant {
     QVariant::from(&QString::from(value))
+}
+
+// --- Аккаунты на экране входа ------------------------------------------------
+
+const ACCOUNT_ROLES: [&str; 3] = ["accountId", "label", "createdMs"];
+
+#[derive(Default)]
+pub struct AccountListModelRust {
+    rows: Vec<FfiAccount>,
+}
+
+impl cxx_qt::Initialize for qobject::AccountListModel {
+    fn initialize(self: Pin<&mut Self>) {
+        self.refresh();
+    }
+}
+
+impl qobject::AccountListModel {
+    pub fn refresh(mut self: Pin<&mut Self>) {
+        unsafe {
+            self.as_mut().begin_reset_model();
+            self.as_mut().rust_mut().rows = account::accounts();
+            self.as_mut().end_reset_model();
+        }
+    }
+
+    pub fn data(&self, index: &QModelIndex, role: i32) -> QVariant {
+        let Some(row) = self.rows.get(index.row() as usize) else {
+            return QVariant::default();
+        };
+        match role - USER_ROLE {
+            0 => text(&account::to_hex(&row.id)),
+            1 => text(&row.label),
+            2 => QVariant::from(&(row.created_ms as f64)),
+            _ => QVariant::default(),
+        }
+    }
+
+    pub fn role_names(&self) -> QHash<QHashPair_i32_QByteArray> {
+        roles(&ACCOUNT_ROLES)
+    }
+
+    pub fn row_count(&self, _parent: &QModelIndex) -> i32 {
+        self.rows.len() as i32
+    }
 }
 
 // --- Список чатов -----------------------------------------------------------

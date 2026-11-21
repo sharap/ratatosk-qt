@@ -1,25 +1,20 @@
-//! Открытый аккаунт и раздача событий ядра.
+//! Реестр аккаунтов, открытый аккаунт и раздача событий ядра.
 //!
-//! Проба держит один аккаунт на процесс. Объекты QML создаёт движок, и
+//! Открыт бывает один аккаунт на процесс. Объекты QML создаёт движок, и
 //! передать им что-либо в конструктор нельзя, поэтому до ядра они ходят
-//! сюда. В настоящем приложении на этом месте будет сессия с явным
-//! временем жизни; здесь важно другое — что ядро зовётся напрямую.
+//! сюда.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use ratatosk_ffi::{AccountRegistry, EventObserver, FfiEvent, FfiTransport, RatatoskClient};
-
-/// Имя, под которым проба заводит свой аккаунт.
-const LABEL: &str = "Проба Qt";
+use ratatosk_ffi::{AccountRegistry, EventObserver, FfiAccount, FfiEvent, FfiTransport, RatatoskClient};
 
 pub struct Core {
     pub client: Arc<RatatoskClient>,
-    registry: Arc<AccountRegistry>,
 }
 
+static REGISTRY: Mutex<Option<Result<Arc<AccountRegistry>, String>>> = Mutex::new(None);
 static CORE: Mutex<Option<Arc<Core>>> = Mutex::new(None);
-static OPEN_ERROR: Mutex<Option<String>> = Mutex::new(None);
 
 /// Подписчик возвращает `false`, когда слушать больше некому, — и его
 /// убирают.
@@ -37,9 +32,9 @@ impl EventObserver for Hub {
     }
 }
 
-/// Каталог данных пробы. **Свой**, а не каталог настольного приложения:
-/// один аккаунт нельзя открыть дважды, а проба запускается рядом с ним.
-fn root() -> PathBuf {
+/// Каталог данных. **Свой**, а не каталог приложения на Compose: один
+/// аккаунт нельзя открыть дважды, а запускаются они пока рядом.
+pub fn root() -> PathBuf {
     if let Some(root) = std::env::var_os("RATATOSK_QT_ROOT") {
         return PathBuf::from(root);
     }
@@ -50,56 +45,92 @@ fn root() -> PathBuf {
     data.join("ratatosk-qt-spike")
 }
 
-fn open() -> Result<Core, String> {
+fn open_registry() -> Result<Arc<AccountRegistry>, String> {
     let root = root();
     std::fs::create_dir_all(&root).map_err(|e| format!("{}: {e}", root.display()))?;
+    restrict_to_owner(&root);
     let root = root.to_str().ok_or("путь к данным не в UTF-8")?.to_owned();
+    AccountRegistry::open(root).map_err(|e| e.to_string())
+}
 
-    let registry = AccountRegistry::open(root).map_err(|e| e.to_string())?;
-    let account = match registry.list().map_err(|e| e.to_string())?.into_iter().next() {
-        Some(account) => account,
-        None => registry.create(LABEL.to_owned()).map_err(|e| e.to_string())?,
-    };
+/// `rwx------` там, где это есть: в каталоге лежат базы и настройки.
+fn restrict_to_owner(dir: &std::path::Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Err(error) = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)) {
+            eprintln!("права на {} не выставились: {error}", dir.display());
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = dir;
+}
+
+/// Реестр открывается один раз; отказ запоминается и отдаётся каждому.
+pub fn registry() -> Result<Arc<AccountRegistry>, String> {
+    REGISTRY.lock().unwrap().get_or_insert_with(open_registry).clone()
+}
+
+/// Аккаунты из реестра. Скрытых здесь нет.
+pub fn accounts() -> Vec<FfiAccount> {
+    registry().and_then(|registry| registry.list().map_err(|e| e.to_string())).unwrap_or_default()
+}
+
+pub fn create(label: String) -> Result<FfiAccount, String> {
+    registry()?.create(label).map_err(|e| e.to_string())
+}
+
+/// Открывает аккаунт и поднимает для него ядро. **Долго**: с PIN ключ
+/// выводится секунды, звать не с потока окна.
+pub fn open(id: &[u8], pin: Option<String>, display_name: String) -> Result<(), String> {
+    let registry = registry()?;
     let client = registry
-        .open_account(account.id.clone(), None, None, account.label.clone())
+        .open_account(id.to_vec(), pin, None, display_name)
         .map_err(|e| e.to_string())?;
     client.set_observer(Arc::new(Hub));
     enable_lan(&client)?;
     client.network_changed().map_err(|e| e.to_string())?;
-    registry.set_foreground(Some(account.id)).map_err(|e| e.to_string())?;
-    Ok(Core { client, registry })
+    registry.set_foreground(Some(id.to_vec())).map_err(|e| e.to_string())?;
+    *CORE.lock().unwrap() = Some(Arc::new(Core { client }));
+    Ok(())
 }
 
-/// Включает локальную сеть. У ядра она по умолчанию выключена, а у пробы
-/// других ступеней нет: без неё контакт не дозовётся и чат не заведётся.
-/// Настоящему приложению здесь нужен переключатель; предупреждение ядра
-/// (`lan_warning`) проба показывает под списком чатов.
+/// Закрывает аккаунт: ядро останавливается, когда уходит последняя ссылка.
+pub fn close() {
+    if let Some(core) = CORE.lock().unwrap().take() {
+        if let Ok(registry) = registry() {
+            let _ = registry.set_foreground(None);
+        }
+        drop(core);
+    }
+}
+
+/// Стирает аккаунт. Открытый стереть нельзя — это проверяет ядро.
+pub fn wipe(id: &[u8]) -> Result<(), String> {
+    registry()?.wipe(id.to_vec()).map_err(|e| e.to_string())
+}
+
+/// Ищет скрытый аккаунт по PIN. **Долго**, звать не с потока окна.
+pub fn find_hidden(pin: String) -> Result<Option<Vec<u8>>, String> {
+    registry()?.find_hidden(pin).map_err(|e| e.to_string())
+}
+
+/// Включает локальную сеть. У ядра она по умолчанию выключена, а других
+/// ступеней здесь пока нет: без неё контакт не дозовётся и чат не заведётся.
+/// Уйдёт, когда появится экран транспортов; до тех пор предупреждение ядра
+/// (`lan_warning`) показано под списком чатов.
 pub fn enable_lan(client: &RatatoskClient) -> Result<(), String> {
     client.set_transport_enabled(FfiTransport::Lan, true).map_err(|e| e.to_string())
 }
 
-/// Открывает аккаунт. Отказ не роняет окно: его текст покажет экран.
-pub fn init() {
-    match open() {
-        Ok(core) => *CORE.lock().unwrap() = Some(Arc::new(core)),
-        Err(error) => *OPEN_ERROR.lock().unwrap() = Some(error),
-    }
-}
-
-/// Закрывает аккаунт: ядро останавливается, когда уходит последняя ссылка.
+/// Конец работы: подписчики уходят раньше ядра.
 pub fn shutdown() {
     SUBSCRIBERS.lock().unwrap().clear();
-    if let Some(core) = CORE.lock().unwrap().take() {
-        let _ = core.registry.set_foreground(None);
-    }
+    close();
 }
 
 pub fn core() -> Option<Arc<Core>> {
     CORE.lock().ok()?.clone()
-}
-
-pub fn open_error() -> Option<String> {
-    OPEN_ERROR.lock().ok()?.clone()
 }
 
 pub fn subscribe(subscriber: impl Fn(&FfiEvent) -> bool + Send + 'static) {
