@@ -81,6 +81,12 @@ Page {
 
         ScrollBar.vertical: ScrollBar {}
 
+        // Касание переписки уводит фокус из поля ввода, а с ним клавиатуру.
+        TapHandler {
+            acceptedDevices: PointerDevice.TouchScreen
+            onTapped: page.forceActiveFocus()
+        }
+
         delegate: Item {
             id: row
 

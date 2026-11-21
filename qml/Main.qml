@@ -19,6 +19,16 @@ ApplicationWindow {
     property string openTitle: ""
     readonly property bool chatOpen: messages.chatId !== ""
 
+    // Экранная клавиатура идёт за фокусом: есть поле для ввода — показана,
+    // фокус ушёл — спрятана.
+    function keyboard(visible) {
+        Session.keyboard(visible)
+    }
+    onActiveFocusItemChanged: {
+        const item = activeFocusItem
+        keyboard((item instanceof TextInput || item instanceof TextEdit) && !item.readOnly)
+    }
+
     ChatListModel { id: chats }
     MessageListModel { id: messages }
 

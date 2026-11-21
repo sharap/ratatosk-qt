@@ -28,14 +28,15 @@ Item {
 
         onTapped: point => {
             bar.close()
-            // Клавиатуру, спрятанную человеком, Phosh по просьбе показать
-            // не возвращает — только когда поле включается заново.
-            if (tools.edit.activeFocus && !tools.edit.readOnly)
-                tools.edit.focus = false
             tools.edit.forceActiveFocus()
             tools.edit.cursorPosition = tools.edit.positionAt(point.position.x, point.position.y)
-            if (!tools.edit.readOnly)
+            if (!tools.edit.readOnly) {
                 Qt.inputMethod.show()
+                // Спрятанную человеком клавиатуру Phosh сам не вернёт.
+                const window = tools.Window.window
+                if (window && window.keyboard)
+                    window.keyboard(true)
+            }
         }
         onLongPressed: {
             tools.edit.forceActiveFocus()

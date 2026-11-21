@@ -38,6 +38,11 @@ pub mod qobject {
         /// в журнал.
         #[qinvokable]
         fn report(self: &Session, line: &QString);
+
+        /// Показывает или прячет экранную клавиатуру Phosh. В других
+        /// окружениях ничего не делает.
+        #[qinvokable]
+        fn keyboard(self: &Session, visible: bool);
     }
 }
 
@@ -81,6 +86,10 @@ impl Default for SessionRust {
 }
 
 impl qobject::Session {
+    pub fn keyboard(&self, visible: bool) {
+        crate::osk::set_visible(visible);
+    }
+
     pub fn report(&self, line: &QString) {
         eprintln!("{line}");
     }

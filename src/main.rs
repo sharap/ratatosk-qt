@@ -2,6 +2,7 @@
 
 mod account;
 mod models;
+mod osk;
 mod seed;
 mod session;
 
