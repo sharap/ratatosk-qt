@@ -265,13 +265,22 @@ ApplicationWindow {
     // Проверка без экрана: открыть первый чат, снять окно в файл, выйти.
     Timer {
         interval: 1500
+        repeat: true
         running: Session.shotPath !== ""
-        onTriggered: (root.entry === "create" ? createPage
-            : root.entry === "unlock" ? unlockPage
-            : root.entry === "accounts" ? accountsPage : panes).grabToImage(result => {
-            result.saveToFile(Session.shotPath)
-            Qt.quit()
-        })
+        onTriggered: {
+            const target = root.entry === "create" ? createPage
+                : root.entry === "unlock" ? unlockPage
+                : root.entry === "accounts" ? accountsPage : panes
+            // На настоящем экране окно может ещё не получить размер:
+            // тогда снимать нечего, ждём следующего раза.
+            if (target.width < 1 || target.height < 1)
+                return
+            stop()
+            target.grabToImage(result => {
+                result.saveToFile(Session.shotPath)
+                Qt.quit()
+            })
+        }
     }
     // Замер плавности: прокрутка чата к началу и обратно, время каждого кадра.
     FrameAnimation {
