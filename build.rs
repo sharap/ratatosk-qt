@@ -44,4 +44,11 @@ fn main() {
     .files(["src/models.rs", "src/session.rs", "src/cards.rs", "src/transports.rs", "src/mesh.rs", "src/files.rs", "src/voice.rs", "src/notify.rs", "src/app.rs", "src/backup.rs", "src/channels.rs", "src/pairing.rs"])
     .qrc_resources(["assets/icon.png"])
     .build();
+
+    // Виджеты нужны только прокладке cpp/application.h, а она лежит
+    // в статической библиотеке, которая на строке компоновщика стоит после
+    // библиотек Qt. С `--as-needed` он к тому моменту уже решил, что
+    // виджеты никому не нужны, и выбросил их (так выходит на postmarketOS).
+    // Названная ещё раз в конце строки, библиотека подхватывается.
+    println!("cargo::rustc-link-arg=-lQt6Widgets");
 }
