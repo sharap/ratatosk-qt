@@ -5,6 +5,7 @@ mod app;
 mod avatars;
 mod backup;
 mod cards;
+mod channels;
 mod files;
 mod markup;
 mod mesh;

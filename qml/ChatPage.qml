@@ -18,6 +18,22 @@ Page {
     property bool writable: true
     // Отправка по Ctrl+Enter: Enter тогда переносит строку.
     property bool ctrlEnter: false
+    // Канал: почему закрыто поле ввода (ok, left, awaiting, unreadable,
+    // noRight), что показывать, пока он не открылся, и чем объяснить тишину.
+    property bool channel: false
+    property string inputState: "ok"
+    property string waitingText: ""
+    property bool waitingOffers: false
+    property string signalText: ""
+    property Channels channels: null
+    property ChannelCard channelCard: null
+    // Просили ли сказать, когда канал откроется.
+    property bool willAnnounce: false
+    onOpenChanged: refreshAnnounce()
+    onWaitingTextChanged: refreshAnnounce()
+    function refreshAnnounce() {
+        willAnnounce = channels !== null && open && channels.willAnnounce(model.chatId)
+    }
     // Вложения: действия и живой ход передач по идентификатору файла.
     property Files files: null
     // Запись голоса и разбор имён голосовых и видеосообщений.
@@ -466,18 +482,35 @@ Page {
             onTapped: page.forceActiveFocus()
         }
 
-        header: Item {
-            readonly property bool shown: page.model !== null && page.model.atStart
+        header: ColumnLayout {
+            readonly property bool atStart: page.model !== null && page.model.atStart
 
             width: ListView.view.width
-            height: shown ? 32 : 0
+            height: atStart ? implicitHeight : 0
+            visible: atStart
+            spacing: 2
 
             Label {
-                anchors.centerIn: parent
-                visible: parent.shown
-                text: qsTr("Начало переписки")
+                Layout.alignment: Qt.AlignHCenter
+                Layout.topMargin: 8
+                // У канала «начало» — это начало того, что приехало.
+                text: page.channel && page.channelCard !== null && page.channelCard.historyEnded
+                    ? qsTr("Глубже ничего нет: у спрошенных более ранней истории не нашлось")
+                    : qsTr("Начало переписки")
                 opacity: 0.5
                 font.pixelSize: 12
+            }
+            // Вступление историю не тянет: иначе подписавшийся оплачивал бы
+            // год чужой переписки, которого не просил.
+            Button {
+                Layout.alignment: Qt.AlignHCenter
+                visible: page.channel && page.channelCard !== null && page.channelCard.known
+                    && !page.channelCard.historyEnded && page.inputState !== "awaiting"
+                enabled: !page.channelCard.pulling
+                flat: true
+                text: page.channelCard !== null && page.channelCard.pulling
+                    ? qsTr("Спрашиваем сидов о более раннем…") : qsTr("Запросить раннее")
+                onClicked: page.tell(page.channelCard.pullOlder())
             }
         }
 
@@ -504,6 +537,7 @@ Page {
             required property bool canEdit
             required property string card
             required property string plain
+            required property bool outside
 
             // Спойлер открывается касанием и закрывается, когда строка уходит.
             property bool revealed: false
@@ -733,6 +767,17 @@ Page {
                             HoverHandler {
                                 cursorShape: content.hoveredLink !== "" ? Qt.PointingHandCursor : Qt.ArrowCursor
                             }
+                        }
+
+                        // Слова ядра: не «удалили» и не «подделка».
+                        Label {
+                            Layout.fillWidth: true
+                            visible: row.outside && page.channels !== null
+                            text: page.channels !== null ? page.channels.notInChannelText : ""
+                            textFormat: Text.PlainText
+                            wrapMode: Text.Wrap
+                            color: Material.color(Material.Orange)
+                            font.pixelSize: 11
                         }
 
                         Flow {
@@ -1340,11 +1385,55 @@ Page {
                 }
             }
 
+            // Чем объяснить тишину в канале — слова ядра.
+            Label {
+                Layout.fillWidth: true
+                Layout.leftMargin: 12
+                Layout.rightMargin: 12
+                Layout.topMargin: 6
+                visible: page.channel && page.signalText !== ""
+                text: page.signalText
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                color: Material.color(Material.Orange)
+                font.pixelSize: 12
+            }
+            // Канал ещё не открылся: что происходит и можно ли не ждать у окна.
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.leftMargin: 12
+                Layout.rightMargin: 8
+                visible: page.channel && page.waitingText !== ""
+                spacing: 8
+
+                Label {
+                    Layout.fillWidth: true
+                    text: page.waitingText
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    font.pixelSize: 13
+                }
+                Button {
+                    flat: true
+                    visible: page.waitingOffers
+                    enabled: !page.willAnnounce
+                    focusPolicy: Qt.NoFocus
+                    text: page.willAnnounce ? qsTr("Сообщим, когда откроется") : qsTr("Сообщить, когда откроется")
+                    onClicked: {
+                        page.channels.announceWhenOpen(page.model.chatId, true)
+                        page.refreshAnnounce()
+                    }
+                }
+            }
             Label {
                 Layout.fillWidth: true
                 Layout.margins: 12
-                visible: !page.writable
-                text: qsTr("Вы вышли из группы. Переписка осталась только для чтения.")
+                visible: !page.writable && page.waitingText === ""
+                text: page.inputState === "left" && page.channel ? qsTr("Вы больше не читаете этот канал")
+                    : page.inputState === "left" ? qsTr("Вы вышли из группы. Переписка осталась только для чтения.")
+                    : page.inputState === "noRight" ? qsTr("Права писать в этом канале нет")
+                    : page.inputState === "awaiting" ? qsTr("Заявка отправлена: ждём, пока владелец впустит")
+                    : qsTr("Читать пока нечем: ключ чтения ещё не приехал")
                 wrapMode: Text.Wrap
                 opacity: 0.7
             }

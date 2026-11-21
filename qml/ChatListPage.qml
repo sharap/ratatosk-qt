@@ -13,6 +13,8 @@ Page {
     signal settingsRequested()
     signal addContactRequested()
     signal createGroupRequested()
+    signal createChannelRequested()
+    signal subscribeRequested()
 
     header: ToolBar {
         RowLayout {
@@ -64,6 +66,14 @@ Page {
                     MenuItem {
                         text: qsTr("Создать группу")
                         onTriggered: page.createGroupRequested()
+                    }
+                    MenuItem {
+                        text: qsTr("Создать канал")
+                        onTriggered: page.createChannelRequested()
+                    }
+                    MenuItem {
+                        text: qsTr("Подписаться на канал")
+                        onTriggered: page.subscribeRequested()
                     }
                     MenuSeparator {}
                     MenuItem {

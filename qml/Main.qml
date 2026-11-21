@@ -48,7 +48,8 @@ ApplicationWindow {
     readonly property string topKind: top !== null ? top.kind : ""
     readonly property bool chatOpen: topKind === "chat"
     // Открытый чат так, как он числится в списке: имя, лицо, группа ли.
-    property var openChat: ({ title: "", avatar: "", group: false, joined: true })
+    property var openChat: ({ title: "", avatar: "", group: false, joined: true, kind: "contact",
+        inputState: "ok", waiting: "", waitingOffers: false, signal: "" })
 
     function chatRow(chatId) {
         const count = chats.rowCount(chats.index(-1, -1))
@@ -59,7 +60,12 @@ ApplicationWindow {
                     title: chats.data(index, Qt.UserRole + 1),
                     group: chats.data(index, Qt.UserRole + 4),
                     avatar: chats.data(index, Qt.UserRole + 6),
-                    joined: chats.data(index, Qt.UserRole + 7)
+                    joined: chats.data(index, Qt.UserRole + 7),
+                    kind: chats.data(index, Qt.UserRole + 8),
+                    inputState: chats.data(index, Qt.UserRole + 9),
+                    waiting: chats.data(index, Qt.UserRole + 10),
+                    waitingOffers: chats.data(index, Qt.UserRole + 11),
+                    signal: chats.data(index, Qt.UserRole + 12)
                 }
         }
         return null
@@ -80,6 +86,12 @@ ApplicationWindow {
             contactCard.load(top.chatId)
         if (topKind === "group")
             groupCard.load(top.chatId)
+        // Запрос ранней истории канала идёт через его карточку; открытая
+        // справа страница канала важнее и грузится последней.
+        if (wanted !== "" && openChat.kind === "channel")
+            channelCard.load(wanted)
+        if (topKind === "channel")
+            channelCard.load(top.chatId)
     }
     // Чат — с чистого листа: слева «Чаты», справа только он.
     function openChatPane(chatId) {
@@ -96,6 +108,9 @@ ApplicationWindow {
     }
     function openGroup(chatId) {
         show(stack.concat([{ kind: "group", chatId: chatId }]))
+    }
+    function openChannel(chatId) {
+        show(stack.concat([{ kind: "channel", chatId: chatId }]))
     }
     function openProfile() {
         show([{ kind: "profile" }])
@@ -248,6 +263,8 @@ ApplicationWindow {
     Mesh { id: mesh }
     Nostr { id: nostr }
     ContactCard { id: contactCard }
+    ChannelCard { id: channelCard }
+    Channels { id: channels }
     GroupCard { id: groupCard }
     // Непрочитанное не копится в чате, который человек сейчас видит.
     readonly property string seenChat: Qt.application.state === Qt.ApplicationActive
@@ -381,6 +398,8 @@ ApplicationWindow {
                 onSettingsRequested: root.openSettings()
                 onAddContactRequested: addContact.open()
                 onCreateGroupRequested: createGroup.open()
+                onCreateChannelRequested: channelDialogs.startCreate()
+                onSubscribeRequested: channelDialogs.startSubscribe()
             }
             ContactsPage {
                 Layout.fillWidth: true
@@ -432,14 +451,21 @@ ApplicationWindow {
                 title: root.openChat.title
                 avatar: root.openChat.avatar
                 group: root.openChat.group
-                writable: root.openChat.joined
+                writable: root.openChat.joined && root.openChat.inputState === "ok"
+                channel: root.openChat.kind === "channel"
+                inputState: root.openChat.joined ? root.openChat.inputState : "left"
+                waitingText: root.openChat.waiting
+                waitingOffers: root.openChat.waitingOffers
+                signalText: root.openChat.signal
+                channels: channels
+                channelCard: channelCard
                 ctrlEnter: root.ctrlEnter
                 files: files
                 voice: voice
                 showBack: !root.wide
                 onBack: root.back()
-                onTitleClicked: root.openChat.group
-                    ? root.openGroup(messages.chatId)
+                onTitleClicked: root.openChat.kind === "channel" ? root.openChannel(messages.chatId)
+                    : root.openChat.group ? root.openGroup(messages.chatId)
                     : root.openContact(messages.chatId, true)
                 onChatRequested: chatId => root.openChatPane(chatId)
             }
@@ -463,6 +489,18 @@ ApplicationWindow {
                 showBack: !root.wide || root.stack.length > 1
                 onBack: root.back()
                 onChatRequested: chatId => root.openChatPane(chatId)
+            }
+            ChannelPage {
+                anchors.fill: parent
+                visible: root.topKind === "channel"
+
+                card: channelCard
+                channels: channels
+                contacts: contacts
+                showBack: !root.wide || root.stack.length > 1
+                onBack: root.back()
+                onChatRequested: chatId => root.openChatPane(chatId)
+                onGone: root.show([])
             }
             ProfilePage {
                 anchors.fill: parent
@@ -498,6 +536,11 @@ ApplicationWindow {
     }
 
     AddContactDialog { id: addContact }
+    ChannelDialogs {
+        id: channelDialogs
+        channels: channels
+        onRefused: reason => root.toast(reason)
+    }
     CreateGroupDialog { id: createGroup }
 
     Popup {

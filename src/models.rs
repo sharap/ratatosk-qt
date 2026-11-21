@@ -297,7 +297,7 @@ use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{QByteArray, QHash, QHashPair_i32_QByteArray, QModelIndex, QString, QVariant, QVector};
 use ratatosk_ffi::{FfiAccount, FfiDeliveryStatus, FfiEvent, FfiMessage, RatatoskClient};
 
-use crate::{account, avatars, markup, prefs, voice};
+use crate::{account, avatars, channels, markup, prefs, voice};
 
 /// `Qt::UserRole`: роли модели начинаются с него.
 const USER_ROLE: i32 = 0x0100;
@@ -449,8 +449,10 @@ impl qobject::ContactListModel {
 
 // --- Список чатов -----------------------------------------------------------
 
-const CHAT_ROLES: [&str; 8] =
-    ["chatId", "title", "preview", "wallMs", "group", "unread", "avatar", "joined"];
+const CHAT_ROLES: [&str; 13] = [
+    "chatId", "title", "preview", "wallMs", "group", "unread", "avatar", "joined", "kind", "inputState",
+    "waiting", "waitingOffers", "signal",
+];
 
 struct ChatRow {
     chat_id: String,
@@ -462,6 +464,17 @@ struct ChatRow {
     avatar: String,
     /// Можно ли писать: из группы можно выйти, и переписка остаётся.
     joined: bool,
+    /// contact, group или channel.
+    kind: &'static str,
+    /// Почему в канале закрыто поле ввода; у прочих чатов — ok.
+    input_state: &'static str,
+    /// Что показывать, пока канал не открылся, — слова ядра; пусто — ждать
+    /// нечего.
+    waiting: String,
+    /// Предлагать ли «сообщить, когда откроется».
+    waiting_offers: bool,
+    /// Чем объяснить тишину в канале — слова ядра.
+    signal: String,
 }
 
 #[derive(Default)]
@@ -507,18 +520,41 @@ fn load_chats() -> Vec<ChatRow> {
                 String::new()
             },
             joined: true,
+            kind: "contact",
+            input_state: "ok",
+            waiting: String::new(),
+            waiting_offers: false,
+            signal: String::new(),
         });
     }
     for group in client.groups().unwrap_or_default() {
         let message = last(&group.chat_id);
         rows.push(ChatRow {
             chat_id: account::to_hex(&group.chat_id),
-            title: group.title,
+            title: if group.title.is_empty() && group.channel.is_some() {
+                "Канал — его представление ещё не приехало".to_owned()
+            } else {
+                group.title
+            },
             preview: preview(&message),
             wall_ms: message.map_or(group.created_ms, |message| message.wall_ms),
             group: true,
             avatar: if group.avatar_ms > 0 { avatars::of_group(client, &group.chat_id) } else { String::new() },
             joined: group.joined,
+            kind: if group.channel.is_some() { "channel" } else { "group" },
+            input_state: group.channel.as_ref().map_or("ok", channels::input_state),
+            waiting: group
+                .channel
+                .as_ref()
+                .and_then(|channel| channel.waiting.clone())
+                .map(ratatosk_ffi::channel_waiting_text)
+                .unwrap_or_default(),
+            waiting_offers: group
+                .channel
+                .as_ref()
+                .and_then(|channel| channel.waiting.clone())
+                .is_some_and(ratatosk_ffi::channel_waiting_offers_a_notification),
+            signal: group.channel.as_ref().map(channels::signal_text).unwrap_or_default(),
         });
     }
     rows.sort_by(|a, b| b.wall_ms.cmp(&a.wall_ms));
@@ -535,6 +571,13 @@ impl cxx_qt::Initialize for qobject::ChatListModel {
                 FfiEvent::MessageReceived { chat_id, msg_id } => {
                     let (chat, msg_id) = (account::to_hex(chat_id), msg_id.clone());
                     qt_thread.queue(move |model| model.arrived(chat, msg_id)).is_ok()
+                }
+                FfiEvent::ChannelRequested { chat_id, who } => {
+                    let (chat, who) = (account::to_hex(chat_id), who.clone());
+                    qt_thread.queue(move |mut model| {
+                        model.as_mut().requested(chat, who);
+                        model.refresh();
+                    }).is_ok()
                 }
                 FfiEvent::ReactionChanged { chat_id, msg_id, author_ik } => {
                     let (chat, msg_id, author) = (account::to_hex(chat_id), msg_id.clone(), author_ik.clone());
@@ -553,6 +596,7 @@ impl cxx_qt::Initialize for qobject::ChatListModel {
 impl qobject::ChatListModel {
     pub fn refresh(mut self: Pin<&mut Self>) {
         let rows = load_chats();
+        self.as_mut().announce_opened(&rows);
         if account::core().is_none() {
             self.as_mut().rust_mut().unread.clear();
             self.as_mut().rust_mut().active.clear();
@@ -587,6 +631,61 @@ impl qobject::ChatListModel {
             }
         }
         self.refresh();
+    }
+
+    /// Канал, которого ждали, открылся. «Открылся» — состояние, а не
+    /// событие: ядро о переходе не рассказывает, поэтому смотрим на сами
+    /// каналы — у спрошенного пропало ожидание. Сказали — просьбу сняли.
+    fn announce_opened(mut self: Pin<&mut Self>, rows: &[ChatRow]) {
+        for row in rows.iter().filter(|row| row.kind == "channel" && row.waiting.is_empty()) {
+            let key = channels::announce_key(&row.chat_id);
+            if prefs::get(&key).is_none() {
+                continue;
+            }
+            prefs::set(&key, None);
+            // Человек смотрит прямо на этот канал: полоска ожидания у него
+            // и так пропала.
+            if self.active == row.chat_id {
+                continue;
+            }
+            let (show_name, _) = Self::privacy();
+            let body = if show_name && !row.title.is_empty() {
+                format!("«{}» открылся — можно читать", row.title)
+            } else {
+                "Канал, которого вы ждали, открылся".to_owned()
+            };
+            self.as_mut().announce(
+                QString::from(&format!("channel-open:{}", row.chat_id)),
+                QString::from(&row.chat_id),
+                QString::from("Канал открылся"),
+                QString::from(&body),
+            );
+        }
+    }
+
+    /// Кто-то просится в канал. Сказать надо: заявка ждёт владельца сколько
+    /// угодно, а отказа как ответа нет — не заметивший её молча отказывает.
+    fn requested(self: Pin<&mut Self>, chat: String, who: Vec<u8>) {
+        if self.active == chat {
+            return;
+        }
+        let (show_name, _) = Self::privacy();
+        let name = account::core().and_then(|core| {
+            let id = account::from_hex(&chat)?;
+            core.client.channel_requests(id).ok()?.into_iter().find(|request| request.who == who).map(|r| r.name)
+        });
+        let (title, _) = Self::chat_title(&chat);
+        let body = match (show_name, name) {
+            (true, Some(name)) if !title.is_empty() => format!("{name} просится в «{title}»"),
+            _ => "Кто-то просится в канал".to_owned(),
+        };
+        // Один ключ на канал: вторая заявка заменяет уведомление.
+        self.announce(
+            QString::from(&format!("channel-request:{chat}")),
+            QString::from(&chat),
+            QString::from("Просятся в канал"),
+            QString::from(&body),
+        );
     }
 
     fn first_time(mut self: Pin<&mut Self>, key: String) -> bool {
@@ -710,6 +809,11 @@ impl qobject::ChatListModel {
             5 => QVariant::from(&(self.unread.get(&row.chat_id).copied().unwrap_or(0) as i32)),
             6 => text(&row.avatar),
             7 => QVariant::from(&row.joined),
+            8 => text(row.kind),
+            9 => text(row.input_state),
+            10 => text(&row.waiting),
+            11 => QVariant::from(&row.waiting_offers),
+            12 => text(&row.signal),
             _ => QVariant::default(),
         }
     }
@@ -725,10 +829,10 @@ impl qobject::ChatListModel {
 
 // --- Сообщения чата ---------------------------------------------------------
 
-const MESSAGE_ROLES: [&str; 20] = [
+const MESSAGE_ROLES: [&str; 21] = [
     "msgId", "body", "html", "htmlOpen", "mine", "author", "startsRun", "wallMs", "prevWallMs",
     "status", "edited", "forwarded", "reactions", "replyId", "replyAuthor", "replyText", "files",
-    "canEdit", "card", "plain",
+    "canEdit", "card", "plain", "outside",
 ];
 
 /// Сколько последних сообщений показывает открытый чат.
@@ -1222,6 +1326,9 @@ impl qobject::MessageListModel {
             })),
             // Строка для цитаты и поля ответа: без разметки, спойлер закрыт.
             19 => text(&quote_of(raw).1),
+            // До владельца канала это не доехало. Не «удалили» и не
+            // «подделка»: пришедший завтра этого просто не увидит.
+            20 => QVariant::from(&(raw.in_the_channel == Some(false))),
             _ => QVariant::default(),
         }
     }
