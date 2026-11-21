@@ -91,6 +91,29 @@ const MAX_VOICE_MS: u64 = 60 * 60 * 1000;
 const MAX_VIDEO_MS: u64 = 5 * 60 * 1000;
 /// Короче — не запись, а случайное нажатие.
 const MIN_VOICE_MS: u64 = 500;
+/// Тише этого (доля полной шкалы) — не речь, а молчащий микрофон.
+const SILENCE: f32 = 0.002;
+/// Выравнивание громкости при записи. Встроенные микрофоны пишут тихо,
+/// и без него голосовое едва слышно. Срез низов убирает гул, а усиление
+/// ограничено тридцатью разами: тишину до шума оно не раздует.
+const LEVELLING: &str = "highpass=f=80,dynaudnorm=f=200:g=15:p=0.9:m=30";
+
+/// Выключен ли микрофон в системе. `None` — спросить не у кого
+/// (нет `pactl`): тогда о тишине скажет сама запись.
+fn microphone_muted() -> Option<bool> {
+    let output = Command::new("pactl")
+        .args(["get-source-mute", "@DEFAULT_SOURCE@"])
+        .env("LC_ALL", "C")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let answer = String::from_utf8_lossy(&output.stdout).to_lowercase();
+    Some(answer.contains("yes"))
+}
 
 /// Длительность по имени вида `<число><suffix>`; `None` — имя не наше.
 ///
@@ -273,6 +296,11 @@ impl qobject::Voice {
         if !self.available {
             return QString::from("Записывать нечем: не найден ffmpeg");
         }
+        // Выключенный микрофон пишет тишину: сказать об этом до записи
+        // честнее, чем отправить собеседнику пустое голосовое.
+        if microphone_muted() == Some(true) {
+            return QString::from("Микрофон выключен в системе — включите его в настройках звука");
+        }
         let dir = recordings_dir();
         if let Err(error) = std::fs::create_dir_all(&dir) {
             return QString::from(&format!("{}: {error}", dir.display()));
@@ -281,9 +309,16 @@ impl qobject::Voice {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |since| since.as_millis());
         let file = dir.join(format!("recording-{stamp}.ogg"));
-        for device in ["pulse", "alsa"] {
-            let started = Command::new(TOOL)
-                .args(["-hide_banner", "-loglevel", "error", "-f", device, "-i", "default"])
+        // С выравниванием громкости, а если в этой сборке ffmpeg нет такого
+        // фильтра — без него: тихая запись лучше никакой.
+        let attempts = [("pulse", true), ("alsa", true), ("pulse", false), ("alsa", false)];
+        for (device, levelled) in attempts {
+            let mut command = Command::new(TOOL);
+            command.args(["-hide_banner", "-loglevel", "error", "-f", device, "-i", "default"]);
+            if levelled {
+                command.args(["-af", LEVELLING]);
+            }
+            let started = command
                 .args(["-ac", "1", "-ar", &RATE.to_string(), "-c:a", "libopus", "-b:a", "24k", "-y"])
                 .arg(&file)
                 .stdin(Stdio::piped())
@@ -327,6 +362,9 @@ impl qobject::Voice {
             // ничего нет.
             let measured = looks_like_ogg(&file).then(|| measure(&file)).flatten();
             let done = match measured {
+                Some((_, peaks)) if peaks.iter().all(|peak| *peak < SILENCE) => {
+                    Err("Микрофон молчит: в записи тишина. Проверьте, что он включён и выбран в настройках звука".to_owned())
+                }
                 Some((duration_ms, peaks)) if duration_ms >= MIN_VOICE_MS => {
                     let named = file.with_file_name(voice_name(duration_ms));
                     std::fs::rename(&file, &named).map(|()| (named, duration_ms, peaks)).map_err(|e| e.to_string())
