@@ -1,0 +1,49 @@
+//! Проба интерфейса Ratatosk на Qt Quick с моделями на Rust.
+
+mod account;
+mod models;
+mod seed;
+mod session;
+
+use std::time::Instant;
+
+use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QQuickStyle, QString, QUrl};
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    if let [_, flag, a, b, rest @ ..] = args.as_slice() {
+        if flag == "--seed" {
+            let bulk = rest.first().and_then(|count| count.parse().ok()).unwrap_or(0);
+            return seed::run(a, b, bulk);
+        }
+    }
+
+    // GNOME и Phosh выставляют сеансу QT_IM_MODULE=ibus. С ней Qt на Wayland
+    // не говорит с композитором о вводе текста, и экранная клавиатура не
+    // узнаёт о поле. Без неё ввод идёт через композитор — ibus в том числе.
+    // До запуска ядра: потом переменные окружения трогать нельзя.
+    if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+        std::env::remove_var("QT_IM_MODULE");
+    }
+
+    let started = Instant::now();
+    account::init();
+    eprintln!("ядро открыто за {} мс", started.elapsed().as_millis());
+
+    let mut app = QGuiApplication::new();
+    QQuickStyle::set_style(&QString::from("Material"));
+
+    let mut engine = QQmlApplicationEngine::new();
+    if let Some(engine) = engine.as_mut() {
+        engine.load(&QUrl::from("qrc:/qt/qml/chat/ratatosk/qt/qml/Main.qml"));
+    }
+    eprintln!("окно загружено за {} мс", started.elapsed().as_millis());
+
+    if let Some(app) = app.as_mut() {
+        app.exec();
+    }
+
+    // Движок уходит раньше ядра: его объекты ещё держат подписки.
+    drop(engine);
+    account::shutdown();
+}

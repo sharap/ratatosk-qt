@@ -1,0 +1,27 @@
+[package]
+name = "ratatosk-qt"
+version = "0.0.1"
+edition = "2021"
+publish = false
+description = "Проба: интерфейс Ratatosk на Qt Quick, модели на Rust (cxx-qt)"
+
+[dependencies]
+cxx = "1"
+cxx-qt = "0.10"
+cxx-qt-lib = { version = "0.10", features = ["qt_gui", "qt_qml", "qt_quickcontrols"] }
+
+# Ядро подключается как обычный крейт Rust: ни uniffi, ни JNA между окном
+# и ядром нет. Сам каталог ядра проба не трогает.
+ratatosk-ffi = { path = "../ratatosk-core/crates/ffi" }
+
+[build-dependencies]
+cxx-qt-build = { version = "0.10", features = ["link_qt_object_files"] }
+
+# Живые ступени ядра — те же признаки, что у него самого; по умолчанию
+# выключены, как и там. Локальная сеть работает без них.
+[features]
+bt = ["ratatosk-ffi/bt"]
+tor = ["ratatosk-ffi/tor"]
+mail = ["ratatosk-ffi/mail"]
+nostr = ["ratatosk-ffi/nostr"]
+ygg-node = ["ratatosk-ffi/ygg-node"]
