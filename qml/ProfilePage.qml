@@ -109,6 +109,11 @@ DetailPage {
             onClicked: page.copy(Session.fingerprint, "")
         }
         Item { Layout.fillWidth: true }
+        Button {
+            flat: true
+            text: qsTr("Мой QR-код")
+            onClicked: qrDialog.open()
+        }
         // Ссылку — в буфер только по явной просьбе: в ней мои адреса.
         Button {
             highlighted: true
@@ -141,6 +146,49 @@ DetailPage {
         flat: true
         text: qsTr("Сменить аккаунт")
         onClicked: Session.logout()
+    }
+
+    // Код показывается по просьбе, как и ссылка: в нём мои адреса.
+    Dialog {
+        id: qrDialog
+
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        modal: true
+        title: qsTr("Мой QR-код")
+        standardButtons: Dialog.Close
+
+        ColumnLayout {
+            spacing: 12
+
+            QrCode {
+                id: qr
+
+                readonly property int side: Math.min(360, qrDialog.parent.width - 80, qrDialog.parent.height - 220)
+
+                Layout.preferredWidth: side
+                Layout.preferredHeight: side
+                Layout.alignment: Qt.AlignHCenter
+                // Строится, только пока окно открыто.
+                text: qrDialog.visible ? Session.contactUri : ""
+            }
+            Label {
+                Layout.preferredWidth: qr.side
+                visible: qrDialog.visible && !qr.fits
+                text: qsTr("Ссылка не поместилась в QR-код — скопируйте её текстом.")
+                wrapMode: Text.Wrap
+                color: Material.color(Material.Red)
+            }
+            Label {
+                Layout.preferredWidth: qr.side
+                horizontalAlignment: Text.AlignHCenter
+                text: Session.displayName + "\n" + Session.fingerprint
+                textFormat: Text.PlainText
+                wrapMode: Text.WrapAnywhere
+                opacity: 0.7
+                font.pixelSize: 12
+            }
+        }
     }
 
     AvatarPicker {

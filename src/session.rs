@@ -131,6 +131,11 @@ pub mod qobject {
         #[cxx_name = "setAvatarFile"]
         fn set_avatar_file(self: Pin<&mut Session>, path: &QString) -> QString;
 
+        /// QR-код текста: строки из «1» (тёмная клетка) и «0». Пустая
+        /// строка — текст в код не поместился.
+        #[qinvokable]
+        fn qr(self: &Session, text: &QString) -> QString;
+
         /// Путь временного файла в каталоге приложения — окну, чтобы было
         /// куда сохранить подготовленную картинку.
         #[qinvokable]
@@ -492,6 +497,10 @@ impl qobject::Session {
         QString::default()
     }
 
+    pub fn qr(&self, text: &QString) -> QString {
+        QString::from(&qr_rows(&text.to_string()))
+    }
+
     pub fn temp_file(&self, name: &QString) -> QString {
         let dir = account::root().join("cache");
         if let Err(error) = std::fs::create_dir_all(&dir) {
@@ -538,5 +547,45 @@ impl qobject::Session {
             Ok(()) => QString::default(),
             Err(error) => QString::from(&error.to_string()),
         }
+    }
+}
+
+/// Клетки QR-кода строками. Уровень исправления ошибок — средний, а если
+/// текст с ним не помещается, то низший: длинная ссылка важнее запаса.
+fn qr_rows(text: &str) -> String {
+    use qrcode::{Color, EcLevel, QrCode};
+
+    let Some(code) = [EcLevel::M, EcLevel::L]
+        .into_iter()
+        .find_map(|level| QrCode::with_error_correction_level(text.as_bytes(), level).ok())
+    else {
+        return String::new();
+    };
+    let width = code.width();
+    code.to_colors()
+        .chunks(width)
+        .map(|row| row.iter().map(|cell| if *cell == Color::Dark { '1' } else { '0' }).collect::<String>())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::qr_rows;
+
+    #[test]
+    fn qr_is_square_and_starts_with_a_finder_pattern() {
+        let code = qr_rows("ratatosk:v0:EXAMPLE");
+        let rows: Vec<&str> = code.lines().collect();
+        assert!(rows.len() >= 21);
+        assert!(rows.iter().all(|row| row.len() == rows.len()));
+        // Угловая метка: семь тёмных клеток, затем светлая.
+        assert!(rows[0].starts_with("11111110"));
+        assert!(rows[1].starts_with("10000010"));
+    }
+
+    #[test]
+    fn too_long_text_gives_no_code() {
+        assert_eq!(qr_rows(&"x".repeat(5000)), "");
     }
 }

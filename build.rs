@@ -23,6 +23,7 @@ fn main() {
                 "qml/MailDialog.qml",
                 "qml/NoticeDialog.qml",
                 "qml/LinesDialog.qml",
+                "qml/QrCode.qml",
             ]),
     )
     .qt_module("Quick")
