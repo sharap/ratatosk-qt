@@ -57,6 +57,10 @@ ApplicationWindow {
     }
 
     ChatListModel { id: chats }
+    // Непрочитанное не копится в чате, который человек сейчас видит.
+    readonly property string seenChat: Qt.application.state === Qt.ApplicationActive
+        && (wide || chatOpen) ? messages.chatId : ""
+    onSeenChatChanged: chats.setActive(seenChat)
     MessageListModel { id: messages }
 
     // Проверка без экрана: открыть первый чат, снять окно в файл, выйти.
@@ -118,7 +122,7 @@ ApplicationWindow {
         root.openTitle = chats.data(first, Qt.UserRole + 1)
         messages.open(chats.data(first, Qt.UserRole))
         if (Session.shotSay !== "")
-            messages.send(Session.shotSay)
+            messages.send(Session.shotSay, "")
     }
 
     OnboardingPage {
@@ -177,6 +181,7 @@ ApplicationWindow {
             visible: root.wide || root.chatOpen
 
             model: messages
+            chats: chats
             title: root.openTitle
             showBack: !root.wide
             onBack: messages.open("")

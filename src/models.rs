@@ -76,6 +76,12 @@ pub mod qobject {
         #[qinvokable]
         fn refresh(self: Pin<&mut ChatListModel>);
 
+        /// Какой чат сейчас виден человеку: его непрочитанное обнуляется
+        /// и больше не копится. Пустая строка — никакой.
+        #[qinvokable]
+        #[cxx_name = "setActive"]
+        fn set_active(self: Pin<&mut ChatListModel>, chat_id: &QString);
+
         #[qinvokable]
         #[cxx_override]
         fn data(self: &ChatListModel, index: &QModelIndex, role: i32) -> QVariant;
@@ -111,15 +117,54 @@ pub mod qobject {
         #[base = QAbstractListModel]
         #[qml_element]
         #[qproperty(QString, chat_id, cxx_name = "chatId", READ, NOTIFY)]
+        // Раньше листать некуда: начало переписки.
+        #[qproperty(bool, at_start, cxx_name = "atStart", READ, NOTIFY)]
         type MessageListModel = super::MessageListModelRust;
 
         /// Открывает чат; пустая строка закрывает.
         #[qinvokable]
         fn open(self: Pin<&mut MessageListModel>, chat_id: &QString);
 
-        /// Отправляет текст. Пустая строка — принято ядром, иначе отказ.
+        /// Отправляет текст; с `reply_to` — ответом на сообщение. Пустая
+        /// строка в ответ — принято ядром, иначе текст отказа. Так же
+        /// отвечают и остальные действия ниже.
         #[qinvokable]
-        fn send(self: Pin<&mut MessageListModel>, text: &QString) -> QString;
+        fn send(self: Pin<&mut MessageListModel>, text: &QString, reply_to: &QString) -> QString;
+
+        /// Заменяет текст своего сообщения.
+        #[qinvokable]
+        fn edit(self: Pin<&mut MessageListModel>, msg_id: &QString, text: &QString) -> QString;
+
+        /// Удаляет сообщение у себя; `for_all` — ещё и просит собеседника.
+        #[qinvokable]
+        fn remove(self: Pin<&mut MessageListModel>, msg_id: &QString, for_all: bool) -> QString;
+
+        /// Ставит свою реакцию; пустая строка снимает.
+        #[qinvokable]
+        fn react(self: Pin<&mut MessageListModel>, msg_id: &QString, emoji: &QString) -> QString;
+
+        /// Недоставленное текстовое — отправить заново.
+        #[qinvokable]
+        fn resend(self: Pin<&mut MessageListModel>, msg_id: &QString) -> QString;
+
+        /// Пересылает сообщение в другой чат.
+        #[qinvokable]
+        fn forward(self: Pin<&mut MessageListModel>, msg_id: &QString, to_chat: &QString) -> QString;
+
+        /// Подгружает окно более ранних сообщений.
+        #[qinvokable]
+        #[cxx_name = "loadOlder"]
+        fn load_older(self: Pin<&mut MessageListModel>);
+
+        /// Человек дочитал чат до конца: отсюда уходит квитанция о прочтении.
+        #[qinvokable]
+        #[cxx_name = "markRead"]
+        fn mark_read(self: Pin<&mut MessageListModel>);
+
+        /// Строка сообщения в загруженном окне; -1 — его там нет.
+        #[qinvokable]
+        #[cxx_name = "rowOf"]
+        fn row_of(self: &MessageListModel, msg_id: &QString) -> i32;
 
         #[qinvokable]
         #[cxx_override]
@@ -159,6 +204,19 @@ pub mod qobject {
         unsafe fn end_insert_rows(self: Pin<&mut MessageListModel>);
 
         #[inherit]
+        #[cxx_name = "beginRemoveRows"]
+        unsafe fn begin_remove_rows(
+            self: Pin<&mut MessageListModel>,
+            parent: &QModelIndex,
+            first: i32,
+            last: i32,
+        );
+
+        #[inherit]
+        #[cxx_name = "endRemoveRows"]
+        unsafe fn end_remove_rows(self: Pin<&mut MessageListModel>);
+
+        #[inherit]
         fn index(
             self: &MessageListModel,
             row: i32,
@@ -181,13 +239,15 @@ pub mod qobject {
     impl cxx_qt::Initialize for MessageListModel {}
 }
 
+use std::collections::HashMap;
 use std::pin::Pin;
+use std::sync::Arc;
 
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{QByteArray, QHash, QHashPair_i32_QByteArray, QModelIndex, QString, QVariant, QVector};
-use ratatosk_ffi::{FfiAccount, FfiDeliveryStatus, FfiEvent, FfiMessage};
+use ratatosk_ffi::{FfiAccount, FfiDeliveryStatus, FfiEvent, FfiMessage, RatatoskClient};
 
-use crate::account;
+use crate::{account, markup};
 
 /// `Qt::UserRole`: роли модели начинаются с него.
 const USER_ROLE: i32 = 0x0100;
@@ -251,7 +311,7 @@ impl qobject::AccountListModel {
 
 // --- Список чатов -----------------------------------------------------------
 
-const CHAT_ROLES: [&str; 5] = ["chatId", "title", "preview", "wallMs", "group"];
+const CHAT_ROLES: [&str; 6] = ["chatId", "title", "preview", "wallMs", "group", "unread"];
 
 struct ChatRow {
     chat_id: String,
@@ -265,6 +325,10 @@ struct ChatRow {
 #[derive(Default)]
 pub struct ChatListModelRust {
     rows: Vec<ChatRow>,
+    /// Непрочитанное по чатам. Живёт до выхода: ядро его не считает —
+    /// что человек прочитал, знает только окно.
+    unread: HashMap<String, u32>,
+    active: String,
 }
 
 fn load_chats() -> Vec<ChatRow> {
@@ -278,7 +342,7 @@ fn load_chats() -> Vec<ChatRow> {
             Some(message) if message.body.is_empty() && !message.files.is_empty() => {
                 "Вложение".to_owned()
             }
-            Some(message) => message.body.lines().next().unwrap_or_default().to_owned(),
+            Some(message) => markup::to_plain(&message.body),
             None => String::new(),
         }
     };
@@ -312,11 +376,15 @@ impl cxx_qt::Initialize for qobject::ChatListModel {
     fn initialize(mut self: Pin<&mut Self>) {
         let qt_thread = self.qt_thread();
         account::subscribe(move |event| {
-            // Ход передачи файла списка не меняет, а сыплется часто.
-            if matches!(event, FfiEvent::FileProgress { .. } | FfiEvent::FileSending { .. }) {
-                return true;
+            match event {
+                // Ход передачи файла списка не меняет, а сыплется часто.
+                FfiEvent::FileProgress { .. } | FfiEvent::FileSending { .. } => true,
+                FfiEvent::MessageReceived { chat_id, msg_id } => {
+                    let (chat, msg_id) = (account::to_hex(chat_id), msg_id.clone());
+                    qt_thread.queue(move |model| model.arrived(chat, msg_id)).is_ok()
+                }
+                _ => qt_thread.queue(|model| model.refresh()).is_ok(),
             }
-            qt_thread.queue(|model| model.refresh()).is_ok()
         });
         self.as_mut().refresh();
     }
@@ -325,11 +393,36 @@ impl cxx_qt::Initialize for qobject::ChatListModel {
 impl qobject::ChatListModel {
     pub fn refresh(mut self: Pin<&mut Self>) {
         let rows = load_chats();
+        if account::core().is_none() {
+            self.as_mut().rust_mut().unread.clear();
+            self.as_mut().rust_mut().active.clear();
+        }
         // Сброс целиком: список короткий, а выбранный чат окно помнит само.
         unsafe {
             self.as_mut().begin_reset_model();
             self.as_mut().rust_mut().rows = rows;
             self.as_mut().end_reset_model();
+        }
+    }
+
+    /// Пришло сообщение: чужое в чате, которого человек сейчас не видит, —
+    /// непрочитанное.
+    fn arrived(mut self: Pin<&mut Self>, chat: String, msg_id: Vec<u8>) {
+        let foreign = account::core()
+            .and_then(|core| core.client.message(msg_id).ok().flatten())
+            .is_some_and(|message| !message.mine);
+        if foreign && self.active != chat {
+            *self.as_mut().rust_mut().unread.entry(chat).or_insert(0) += 1;
+        }
+        self.refresh();
+    }
+
+    pub fn set_active(mut self: Pin<&mut Self>, chat_id: &QString) {
+        let chat = chat_id.to_string();
+        let had_unread = self.as_mut().rust_mut().unread.remove(&chat).is_some();
+        self.as_mut().rust_mut().active = chat;
+        if had_unread {
+            self.refresh();
         }
     }
 
@@ -343,6 +436,7 @@ impl qobject::ChatListModel {
             2 => text(&row.preview),
             3 => QVariant::from(&(row.wall_ms as f64)),
             4 => QVariant::from(&row.group),
+            5 => QVariant::from(&(self.unread.get(&row.chat_id).copied().unwrap_or(0) as i32)),
             _ => QVariant::default(),
         }
     }
@@ -358,16 +452,40 @@ impl qobject::ChatListModel {
 
 // --- Сообщения чата ---------------------------------------------------------
 
-const MESSAGE_ROLES: [&str; 6] = ["body", "mine", "author", "wallMs", "status", "edited"];
+const MESSAGE_ROLES: [&str; 20] = [
+    "msgId", "body", "html", "htmlOpen", "mine", "author", "startsRun", "wallMs", "prevWallMs",
+    "status", "edited", "forwarded", "reactions", "replyId", "replyAuthor", "replyText", "files",
+    "canEdit", "card", "plain",
+];
 
-/// Сколько последних сообщений держит окно. Листания назад в пробе нет.
-const WINDOW: u32 = 300;
+/// Сколько последних сообщений показывает открытый чат.
+const FIRST_PAGE: usize = 100;
+/// Сколько сообщений тянуть за раз назад: экран прокручивают, а не листают.
+const OLDER_PAGE: u32 = 50;
+
+/// Сообщение вместе с тем, что для показа считается один раз, а не на
+/// каждый кадр прокрутки.
+struct MessageRow {
+    raw: FfiMessage,
+    html: String,
+    /// Тот же текст с открытыми спойлерами; пусто — спойлеров нет.
+    html_open: String,
+    /// Реакции по смайликам: «смайлик, табуляция, сколько, табуляция,
+    /// 1 — среди них моя», строками.
+    reactions: String,
+    /// Кого и что цитирует: автор (пусто — собеседник, «\u{1}» — я) и строка
+    /// текста. `None` у цитаты — сообщение недоступно.
+    reply: Option<Option<(String, String)>>,
+}
 
 #[derive(Default)]
 pub struct MessageListModelRust {
     chat_id: QString,
+    at_start: bool,
     chat: Option<Vec<u8>>,
-    rows: Vec<FfiMessage>,
+    rows: Vec<MessageRow>,
+    /// Докуда уже отметили прочитанным: повторы в ядро не уходят.
+    marked_read: Option<Vec<u8>>,
 }
 
 fn status_name(status: Option<FfiDeliveryStatus>) -> &'static str {
@@ -380,6 +498,70 @@ fn status_name(status: Option<FfiDeliveryStatus>) -> &'static str {
         Some(FfiDeliveryStatus::Read) => "read",
         None => "",
     }
+}
+
+fn reaction_chips(message: &FfiMessage) -> String {
+    // В порядке первого появления: смайлики не прыгают, когда меняется счёт.
+    let mut chips: Vec<(&str, u32, bool)> = Vec::new();
+    for reaction in &message.reactions {
+        match chips.iter_mut().find(|chip| chip.0 == reaction.emoji) {
+            Some(chip) => {
+                chip.1 += 1;
+                chip.2 |= reaction.mine;
+            }
+            None => chips.push((&reaction.emoji, 1, reaction.mine)),
+        }
+    }
+    chips
+        .iter()
+        .map(|(emoji, count, mine)| format!("{emoji}\t{count}\t{}", u8::from(*mine)))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Что показать в цитате: автор и строка текста.
+fn quote_of(message: &FfiMessage) -> (String, String) {
+    let author = if message.mine {
+        "\u{1}".to_owned()
+    } else {
+        message.author.clone().unwrap_or_default()
+    };
+    let text = if message.body.is_empty() && !message.files.is_empty() {
+        message.files.iter().map(|file| file.name.as_str()).collect::<Vec<_>>().join(", ")
+    } else {
+        markup::to_plain(&message.body)
+    };
+    (author, text)
+}
+
+fn build_rows(messages: Vec<FfiMessage>, client: &RatatoskClient) -> Vec<MessageRow> {
+    let quotes: HashMap<Vec<u8>, (String, String)> = messages
+        .iter()
+        .filter(|message| messages.iter().any(|other| other.reply_to.as_ref() == Some(&message.msg_id)))
+        .map(|message| (message.msg_id.clone(), quote_of(message)))
+        .collect();
+    messages
+        .into_iter()
+        .map(|raw| {
+            let reply = raw.reply_to.as_ref().map(|id| {
+                quotes.get(id).cloned().or_else(|| {
+                    // Цитата за пределами загруженного окна — из базы.
+                    client.message(id.clone()).ok().flatten().map(|message| quote_of(&message))
+                })
+            });
+            MessageRow {
+                html: markup::to_html(&raw.body, false),
+                html_open: if markup::has_spoiler(&raw.body) {
+                    markup::to_html(&raw.body, true)
+                } else {
+                    String::new()
+                },
+                reactions: reaction_chips(&raw),
+                reply,
+                raw,
+            }
+        })
+        .collect()
 }
 
 impl cxx_qt::Initialize for qobject::MessageListModel {
@@ -402,6 +584,14 @@ impl cxx_qt::Initialize for qobject::MessageListModel {
     }
 }
 
+/// Ответ действия окну: пусто — принято, иначе текст отказа.
+fn verdict<E: std::fmt::Display>(result: Result<(), E>) -> QString {
+    match result {
+        Ok(()) => QString::default(),
+        Err(error) => QString::from(&error.to_string()),
+    }
+}
+
 impl qobject::MessageListModel {
     pub fn open(mut self: Pin<&mut Self>, chat_id: &QString) {
         let chat = account::from_hex(&chat_id.to_string()).filter(|chat| !chat.is_empty());
@@ -411,38 +601,216 @@ impl qobject::MessageListModel {
             self.as_mut().rust_mut().rows = Vec::new();
             self.as_mut().end_reset_model();
         }
+        self.as_mut().rust_mut().marked_read = None;
         self.as_mut().rust_mut().chat_id = chat_id.clone();
         self.as_mut().chat_id_changed();
+        self.as_mut().set_at_start(false);
         self.reload();
     }
 
-    pub fn send(self: Pin<&mut Self>, text: &QString) -> QString {
-        let (Some(core), Some(chat)) = (account::core(), self.chat.clone()) else {
-            return QString::from("чат не открыт");
-        };
-        // Своё сообщение в список приведёт событие ядра, а не эта функция:
-        // так в окне не появится то, чего ядро не приняло.
-        match core.client.send_text(chat, text.to_string()) {
-            Ok(()) => QString::default(),
-            Err(error) => QString::from(&error.to_string()),
+    fn set_at_start(mut self: Pin<&mut Self>, at_start: bool) {
+        if self.at_start != at_start {
+            self.as_mut().rust_mut().at_start = at_start;
+            self.at_start_changed();
         }
     }
 
-    /// Перечитывает окно сообщений и меняет в модели только то, что
-    /// изменилось: дописанное в конец вставляется строками, и список
-    /// на экране не теряет места, на котором стоял.
-    fn reload(mut self: Pin<&mut Self>) {
-        let (Some(core), Some(chat)) = (account::core(), self.chat.clone()) else {
-            return;
-        };
-        let Ok(fresh) = core.client.messages(chat, WINDOW) else {
-            return;
-        };
+    /// Открытый чат и ядро — или текст отказа для окна.
+    fn target(&self) -> Result<(Arc<account::Core>, Vec<u8>), QString> {
+        match (account::core(), self.chat.clone()) {
+            (Some(core), Some(chat)) => Ok((core, chat)),
+            _ => Err(QString::from("чат не открыт")),
+        }
+    }
 
+    fn id(msg_id: &QString) -> Result<Vec<u8>, QString> {
+        account::from_hex(&msg_id.to_string())
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| QString::from("неверный идентификатор сообщения"))
+    }
+
+    // Своё сообщение в список приведёт событие ядра, а не эти функции:
+    // так в окне не появится то, чего ядро не приняло.
+
+    pub fn send(self: Pin<&mut Self>, text: &QString, reply_to: &QString) -> QString {
+        let (core, chat) = match self.target() {
+            Ok(target) => target,
+            Err(refusal) => return refusal,
+        };
+        match account::from_hex(&reply_to.to_string()).filter(|id| !id.is_empty()) {
+            Some(reply_to) => verdict(core.client.reply(chat, reply_to, text.to_string())),
+            None => verdict(core.client.send_text(chat, text.to_string())),
+        }
+    }
+
+    pub fn edit(self: Pin<&mut Self>, msg_id: &QString, text: &QString) -> QString {
+        match (self.target(), Self::id(msg_id)) {
+            (Ok((core, chat)), Ok(id)) => verdict(core.client.edit_message(chat, id, text.to_string())),
+            (Err(refusal), _) | (_, Err(refusal)) => refusal,
+        }
+    }
+
+    pub fn remove(self: Pin<&mut Self>, msg_id: &QString, for_all: bool) -> QString {
+        match (self.target(), Self::id(msg_id)) {
+            (Ok((core, chat)), Ok(id)) if for_all => verdict(core.client.retract_messages(chat, vec![id])),
+            (Ok((core, chat)), Ok(id)) => verdict(core.client.delete_messages(chat, vec![id])),
+            (Err(refusal), _) | (_, Err(refusal)) => refusal,
+        }
+    }
+
+    pub fn react(self: Pin<&mut Self>, msg_id: &QString, emoji: &QString) -> QString {
+        let emoji = Some(emoji.to_string()).filter(|emoji| !emoji.is_empty());
+        match (self.target(), Self::id(msg_id)) {
+            (Ok((core, chat)), Ok(id)) => verdict(core.client.set_reaction(chat, id, emoji)),
+            (Err(refusal), _) | (_, Err(refusal)) => refusal,
+        }
+    }
+
+    /// Повтора в ядре нет: прежнее удаляется у себя, тот же текст уходит
+    /// с той же цитатой. Простой повтор рядом с недоставленным давал бы
+    /// дубль. Вложения так не повторить — путей к исходным файлам нет.
+    pub fn resend(self: Pin<&mut Self>, msg_id: &QString) -> QString {
+        let ((core, chat), id) = match (self.target(), Self::id(msg_id)) {
+            (Ok(target), Ok(id)) => (target, id),
+            (Err(refusal), _) | (_, Err(refusal)) => return refusal,
+        };
+        let Some(row) = self.rows.iter().find(|row| row.raw.msg_id == id) else {
+            return QString::from("сообщение не найдено");
+        };
+        if !row.raw.files.is_empty() || row.raw.body.trim().is_empty() {
+            return QString::from("повторить можно только текст");
+        }
+        let (body, reply_to) = (row.raw.body.clone(), row.raw.reply_to.clone());
+        if let Err(error) = core.client.delete_messages(chat.clone(), vec![id]) {
+            return QString::from(&error.to_string());
+        }
+        match reply_to {
+            Some(reply_to) => verdict(core.client.reply(chat, reply_to, body)),
+            None => verdict(core.client.send_text(chat, body)),
+        }
+    }
+
+    pub fn forward(self: Pin<&mut Self>, msg_id: &QString, to_chat: &QString) -> QString {
+        let (Some(core), Ok(id)) = (account::core(), Self::id(msg_id)) else {
+            return QString::from("сообщение не найдено");
+        };
+        let Some(to_chat) = account::from_hex(&to_chat.to_string()).filter(|chat| !chat.is_empty()) else {
+            return QString::from("чат не выбран");
+        };
+        verdict(core.client.forward_messages(to_chat, vec![id]))
+    }
+
+    pub fn load_older(mut self: Pin<&mut Self>) {
+        if self.at_start {
+            return;
+        }
+        let Ok((core, chat)) = self.target() else { return };
+        let Some(anchor) = self.rows.first().map(|row| row.raw.msg_id.clone()) else { return };
+        let Ok(older) = core.client.messages_before(chat, anchor, OLDER_PAGE) else { return };
+        // Окна накладываются: одно и то же сообщение дважды показать нельзя.
+        let older: Vec<FfiMessage> = older
+            .into_iter()
+            .filter(|message| !self.rows.iter().any(|row| row.raw.msg_id == message.msg_id))
+            .collect();
+        if older.is_empty() {
+            // Пусто — начало переписки либо якоря больше нет; и то и другое
+            // значит «листать не от чего».
+            return self.set_at_start(true);
+        }
+        let mut rows = build_rows(older, &core.client);
+        let parent = QModelIndex::default();
+        unsafe {
+            self.as_mut().begin_insert_rows(&parent, 0, rows.len() as i32 - 1);
+            rows.append(&mut self.as_mut().rust_mut().rows);
+            self.as_mut().rust_mut().rows = rows;
+            self.as_mut().end_insert_rows();
+        }
+        self.touch_all();
+    }
+
+    pub fn mark_read(mut self: Pin<&mut Self>) {
+        let Ok((core, chat)) = self.target() else { return };
+        // Квитанция — про сообщения собеседника: своё дочитывать нечего.
+        let Some(up_to) = self.rows.iter().rev().find(|row| !row.raw.mine).map(|row| row.raw.msg_id.clone()) else {
+            return;
+        };
+        if self.marked_read.as_ref() == Some(&up_to) {
+            return;
+        }
+        if core.client.mark_read(chat, up_to.clone()).is_ok() {
+            self.as_mut().rust_mut().marked_read = Some(up_to);
+        }
+    }
+
+    pub fn row_of(&self, msg_id: &QString) -> i32 {
+        let Some(id) = account::from_hex(&msg_id.to_string()) else { return -1 };
+        self.rows.iter().position(|row| row.raw.msg_id == id).map_or(-1, |at| at as i32)
+    }
+
+    /// Говорит списку, что строки могли смениться: статус, правка, реакции,
+    /// а у соседей — «первое в серии» и граница дня.
+    fn touch_all(mut self: Pin<&mut Self>) {
+        if self.rows.is_empty() {
+            return;
+        }
+        let parent = QModelIndex::default();
+        let first = self.index(0, 0, &parent);
+        let last = self.index(self.rows.len() as i32 - 1, 0, &parent);
+        self.as_mut().data_changed(&first, &last, &QVector::<i32>::default());
+    }
+
+    /// Перечитывает окно сообщений и меняет в модели только то, что
+    /// изменилось: удалённое уходит строками, дописанное в конец строками
+    /// вставляется, и список на экране не теряет места, на котором стоял.
+    fn reload(mut self: Pin<&mut Self>) {
+        let Ok((core, chat)) = self.target() else { return };
+        // Столько же, сколько показано: список не сжимается, пока человек
+        // листает историю, и удалённое действительно исчезает.
+        let limit = self.rows.len().max(FIRST_PAGE);
+        let Ok(fresh) = core.client.messages(chat, limit as u32) else { return };
+        let mut fresh = build_rows(fresh, &core.client);
+        let parent = QModelIndex::default();
+
+        // Окно ядра считается от конца: с новым сообщением оно сдвигается,
+        // и самое раннее из показанного может в него не попасть. Такие
+        // строки не удалены — они просто за краем окна.
+        let window_start = fresh.first().map(|row| (row.raw.wall_ms, row.raw.msg_id.clone()));
+        let fresh_ids: std::collections::HashSet<Vec<u8>> =
+            fresh.iter().map(|row| row.raw.msg_id.clone()).collect();
+        let before_window = |row: &MessageRow| {
+            window_start.as_ref().is_some_and(|(wall_ms, _)| row.raw.wall_ms < *wall_ms)
+        };
+        let gone: Vec<usize> = self
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| !fresh_ids.contains(&row.raw.msg_id) && !before_window(row))
+            .map(|(at, _)| at)
+            .collect();
+        for at in gone.into_iter().rev() {
+            unsafe {
+                self.as_mut().begin_remove_rows(&parent, at as i32, at as i32);
+                self.as_mut().rust_mut().rows.remove(at);
+                self.as_mut().end_remove_rows();
+            }
+        }
+
+        // Оставшееся должно лечь на свежее окно без перестановок: раннее,
+        // что за краем окна, остаётся как было, дальше — строка в строку.
+        let kept = self.rows.iter().take_while(|row| !fresh_ids.contains(&row.raw.msg_id)).count();
+        // После удаления окно той же длины захватывает сообщения раньше
+        // показанных: они встают в начало.
+        let lead = self
+            .rows
+            .get(kept)
+            .and_then(|first| fresh.iter().position(|row| row.raw.msg_id == first.raw.msg_id))
+            .unwrap_or(0);
         let known = self.rows.len();
-        let grown = fresh.len() >= known
-            && self.rows.iter().zip(&fresh).all(|(old, new)| old.msg_id == new.msg_id);
-        if !grown {
+        let aligned = known > kept
+            && (lead == 0 || kept == 0)
+            && fresh.len() - lead >= known - kept
+            && self.rows[kept..].iter().zip(&fresh[lead..]).all(|(old, new)| old.raw.msg_id == new.raw.msg_id);
+        if !aligned {
             unsafe {
                 self.as_mut().begin_reset_model();
                 self.as_mut().rust_mut().rows = fresh;
@@ -451,35 +819,73 @@ impl qobject::MessageListModel {
             return;
         }
 
-        let parent = QModelIndex::default();
-        if fresh.len() > known {
+        if lead > 0 {
+            let mut earlier: Vec<MessageRow> = fresh.drain(..lead).collect();
             unsafe {
-                self.as_mut().begin_insert_rows(&parent, known as i32, fresh.len() as i32 - 1);
-                self.as_mut().rust_mut().rows = fresh;
+                self.as_mut().begin_insert_rows(&parent, 0, lead as i32 - 1);
+                earlier.append(&mut self.as_mut().rust_mut().rows);
+                self.as_mut().rust_mut().rows = earlier;
                 self.as_mut().end_insert_rows();
             }
-        } else {
-            self.as_mut().rust_mut().rows = fresh;
         }
-        // Статус, правка и реакции прежних строк могли смениться.
-        if known > 0 {
-            let first = self.index(0, 0, &parent);
-            let last = self.index(known as i32 - 1, 0, &parent);
-            self.as_mut().data_changed(&first, &last, &QVector::<i32>::default());
+        let known = self.rows.len();
+        // Откуда в списке начинается то, что покрыто свежим окном.
+        let start = kept + lead;
+        let added = fresh.split_off(known - start);
+        for (old, new) in self.as_mut().rust_mut().rows[start..].iter_mut().zip(fresh) {
+            *old = new;
         }
+        if !added.is_empty() {
+            unsafe {
+                self.as_mut().begin_insert_rows(&parent, known as i32, (known + added.len()) as i32 - 1);
+                self.as_mut().rust_mut().rows.extend(added);
+                self.as_mut().end_insert_rows();
+            }
+        }
+        self.touch_all();
     }
 
     pub fn data(&self, index: &QModelIndex, role: i32) -> QVariant {
-        let Some(row) = self.rows.get(index.row() as usize) else {
+        let at = index.row() as usize;
+        let Some(row) = self.rows.get(at) else {
             return QVariant::default();
         };
+        let raw = &row.raw;
+        let previous = at.checked_sub(1).and_then(|at| self.rows.get(at)).map(|row| &row.raw);
         match role - USER_ROLE {
-            0 => text(&row.body),
-            1 => QVariant::from(&row.mine),
-            2 => text(row.author.as_deref().unwrap_or_default()),
-            3 => QVariant::from(&(row.wall_ms as f64)),
-            4 => text(status_name(row.status)),
-            5 => QVariant::from(&row.edited_at_ms.is_some()),
+            0 => text(&account::to_hex(&raw.msg_id)),
+            1 => text(&raw.body),
+            2 => text(&row.html),
+            3 => text(&row.html_open),
+            4 => QVariant::from(&raw.mine),
+            5 => text(raw.author.as_deref().unwrap_or_default()),
+            // Предыдущее сообщение от другого автора — показать имя.
+            6 => QVariant::from(&previous.is_none_or(|previous| {
+                previous.mine != raw.mine || previous.author_ik != raw.author_ik
+            })),
+            7 => QVariant::from(&(raw.wall_ms as f64)),
+            8 => QVariant::from(&(previous.map_or(0, |previous| previous.wall_ms) as f64)),
+            9 => text(status_name(raw.status)),
+            10 => QVariant::from(&raw.edited_at_ms.is_some()),
+            11 => QVariant::from(&raw.forwarded),
+            12 => text(&row.reactions),
+            13 => text(&raw.reply_to.as_deref().map(account::to_hex).unwrap_or_default()),
+            14 => text(row.reply.as_ref().and_then(|quote| quote.as_ref()).map_or("", |quote| &quote.0)),
+            // Цитата есть, а сообщения нет — «\u{1}»: окно скажет «недоступно».
+            15 => text(match &row.reply {
+                Some(Some(quote)) => &quote.1,
+                Some(None) => "\u{1}",
+                None => "",
+            }),
+            16 => text(&raw.files.iter().map(|file| file.name.as_str()).collect::<Vec<_>>().join("\n")),
+            17 => QVariant::from(&(raw.mine
+                && !raw.body.is_empty()
+                && now_ms().saturating_sub(raw.wall_ms) < ratatosk_ffi::max_edit_age_ms())),
+            18 => text(&raw.shared_contact.as_ref().map_or(String::new(), |card| {
+                format!("{}\n{}", card.display_name, card.fingerprint)
+            })),
+            // Строка для цитаты и поля ответа: без разметки, спойлер закрыт.
+            19 => text(&quote_of(raw).1),
             _ => QVariant::default(),
         }
     }
@@ -491,4 +897,10 @@ impl qobject::MessageListModel {
     pub fn row_count(&self, _parent: &QModelIndex) -> i32 {
         self.rows.len() as i32
     }
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_millis() as u64)
 }

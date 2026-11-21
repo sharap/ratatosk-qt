@@ -1,6 +1,7 @@
 //! Проба интерфейса Ratatosk на Qt Quick с моделями на Rust.
 
 mod account;
+mod markup;
 mod models;
 mod osk;
 mod prefs;

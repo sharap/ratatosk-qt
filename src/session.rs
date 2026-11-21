@@ -32,6 +32,13 @@ pub mod qobject {
         // Тексты ядра, которые клиент обязан показать дословно.
         #[qproperty(QString, notices)]
         #[qproperty(QString, no_pin_warning, cxx_name = "noPinWarning")]
+        // Что ядро велит сказать до правки, удаления, отзыва, пересылки
+        // и про статус «ждёт собеседника».
+        #[qproperty(QString, edit_notice, cxx_name = "editNotice")]
+        #[qproperty(QString, deletion_notice, cxx_name = "deletionNotice")]
+        #[qproperty(QString, retraction_notice, cxx_name = "retractionNotice")]
+        #[qproperty(QString, forward_notice, cxx_name = "forwardNotice")]
+        #[qproperty(QString, waiting_notice, cxx_name = "waitingNotice")]
         // Предупреждение ядра о локальной сети: она пока включена всегда.
         #[qproperty(QString, lan_notice, cxx_name = "lanNotice")]
         // Снимок окна в файл и выход — чтобы проверить вёрстку без экрана
@@ -125,6 +132,11 @@ pub struct SessionRust {
     error: QString,
     notices: QString,
     no_pin_warning: QString,
+    edit_notice: QString,
+    deletion_notice: QString,
+    retraction_notice: QString,
+    forward_notice: QString,
+    waiting_notice: QString,
     lan_notice: QString,
     shot_path: QString,
     shot_say: QString,
@@ -147,6 +159,11 @@ impl Default for SessionRust {
             error: QString::from(&account::registry().err().unwrap_or_default()),
             notices: QString::from(&ratatosk_ffi::honest_notices().join("\n\n")),
             no_pin_warning: QString::from(&ratatosk_ffi::no_pin_warning()),
+            edit_notice: QString::from(&ratatosk_ffi::edit_notice()),
+            deletion_notice: QString::from(&ratatosk_ffi::deletion_notice()),
+            retraction_notice: QString::from(&ratatosk_ffi::retraction_notice()),
+            forward_notice: QString::from(&ratatosk_ffi::forward_notice()),
+            waiting_notice: QString::from(&ratatosk_ffi::waiting_notice()),
             lan_notice: QString::from(&ratatosk_ffi::lan_warning()),
             shot_path: QString::from(&env("RATATOSK_QT_SHOT")),
             shot_say: QString::from(&env("RATATOSK_QT_SAY")),

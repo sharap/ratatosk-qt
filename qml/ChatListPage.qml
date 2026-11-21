@@ -48,6 +48,7 @@ Page {
             required property string preview
             required property double wallMs
             required property bool group
+            required property int unread
 
             width: ListView.view.width
             height: 68
@@ -90,12 +91,31 @@ Page {
                             font.pixelSize: 12
                         }
                     }
-                    Label {
+                    RowLayout {
                         Layout.fillWidth: true
-                        text: row.preview
-                        textFormat: Text.PlainText
-                        opacity: 0.7
-                        elide: Text.ElideRight
+
+                        Label {
+                            Layout.fillWidth: true
+                            text: row.preview
+                            textFormat: Text.PlainText
+                            opacity: 0.7
+                            elide: Text.ElideRight
+                        }
+                        Rectangle {
+                            visible: row.unread > 0
+                            Layout.preferredWidth: Math.max(20, badge.implicitWidth + 10)
+                            Layout.preferredHeight: 20
+                            radius: 10
+                            color: Material.accent
+
+                            Label {
+                                id: badge
+                                anchors.centerIn: parent
+                                text: row.unread > 99 ? "99+" : row.unread
+                                color: "white"
+                                font.pixelSize: 11
+                            }
+                        }
                     }
                 }
             }

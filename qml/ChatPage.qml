@@ -8,10 +8,19 @@ Page {
 
     property alias model: list.model
     property alias view: list
+    // Список чатов — выбрать, куда переслать.
+    property var chats: null
     property bool showBack: false
     signal back()
 
     readonly property bool open: model !== null && model.chatId !== ""
+
+    // На что отвечаем и что правим: одно из двух или ничего.
+    property string replyId: ""
+    property string replyLine: ""
+    property string editId: ""
+    // Сообщение, подсвеченное после перехода по цитате.
+    property string flashId: ""
 
     function statusMark(status) {
         switch (status) {
@@ -24,6 +33,89 @@ Page {
         default: return ""
         }
     }
+    function statusText(status) {
+        switch (status) {
+        case "undeliverable": return qsTr("Не удалось отправить")
+        case "pending": return qsTr("Отправляется")
+        case "waiting": return qsTr("Ждёт собеседника") + ". " + Session.waitingNotice
+        case "sent": return qsTr("Отправлено")
+        case "delivered": return qsTr("Доставлено")
+        case "read": return qsTr("Прочитано")
+        default: return ""
+        }
+    }
+
+    function dayStart(ms) {
+        const d = new Date(ms)
+        return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+    }
+    function dayLabel(ms) {
+        const days = Math.round((dayStart(Date.now()) - dayStart(ms)) / 86400000)
+        if (days === 0)
+            return qsTr("Сегодня")
+        if (days === 1)
+            return qsTr("Вчера")
+        const d = new Date(ms)
+        return d.toLocaleDateString(Qt.locale(),
+            d.getFullYear() === new Date().getFullYear() ? "d MMMM" : "d MMMM yyyy")
+    }
+    // Кого цитируют: «\u0001» — меня, пусто — собеседника из заголовка.
+    function quoteAuthor(author) {
+        return author === "\u0001" ? qsTr("Вы") : author !== "" ? author : page.title
+    }
+
+    function tell(refusal) {
+        notice.text = refusal
+        if (refusal !== "")
+            noticeTimer.restart()
+    }
+    function dropDraft() {
+        replyId = ""
+        replyLine = ""
+        editId = ""
+    }
+    function submit() {
+        const text = input.text
+        if (text.trim() === "")
+            return
+        const refusal = editId !== "" ? model.edit(editId, text) : model.send(text, replyId)
+        tell(refusal)
+        if (refusal === "") {
+            if (editId === "")
+                list.pinned = true
+            dropDraft()
+            input.clear()
+        }
+    }
+    function jumpTo(msgId) {
+        const row = model.rowOf(msgId)
+        if (row < 0)
+            return tell(qsTr("Сообщение не нашлось в загруженной истории"))
+        list.pinned = false
+        list.positionViewAtIndex(row, ListView.Center)
+        flashId = msgId
+        flashTimer.restart()
+    }
+    function copy(text) {
+        clipboard.text = text
+        clipboard.selectAll()
+        clipboard.copy()
+    }
+    function readIfSeen() {
+        if (open && visible && list.atYEnd && Qt.application.state === Qt.ApplicationActive)
+            model.markRead()
+    }
+
+    onVisibleChanged: readIfSeen()
+    Connections {
+        target: Qt.application
+        function onStateChanged() {
+            page.readIfSeen()
+        }
+    }
+    Timer { id: flashTimer; interval: 1600; onTriggered: page.flashId = "" }
+    Timer { id: noticeTimer; interval: 6000; onTriggered: notice.text = "" }
+    TextEdit { id: clipboard; visible: false }
 
     header: ToolBar {
         visible: page.open
@@ -51,7 +143,7 @@ Page {
         anchors.centerIn: parent
         visible: !page.open
         opacity: 0.6
-        text: "Выберите чат"
+        text: qsTr("Выберите чат")
     }
 
     ListView {
@@ -61,25 +153,62 @@ Page {
         anchors.margins: 8
         visible: page.open
         clip: true
-        spacing: 6
+        spacing: 4
 
         // Новое сообщение доводит список до конца, только если человек
         // и так стоял внизу: читающего историю вниз не дёргает.
         property bool pinned: true
+        // Чат только что открыт и ещё встаёт на место: в это время верх
+        // списка на экране не значит, что человек листает назад.
+        property bool settling: true
         onMovementEnded: pinned = atYEnd
-        onCountChanged: if (pinned) Qt.callLater(positionViewAtEnd)
+        onCountChanged: {
+            if (pinned)
+                Qt.callLater(positionViewAtEnd)
+            Qt.callLater(page.readIfSeen)
+        }
+        // Высота строк уточняется, когда они нарисованы: список растёт
+        // уже после вставки, и конец надо догонять ещё раз.
+        onContentHeightChanged: if (pinned) Qt.callLater(positionViewAtEnd)
         onHeightChanged: if (pinned) Qt.callLater(positionViewAtEnd)
         onModelChanged: pinned = true
+        onAtYEndChanged: page.readIfSeen()
+
+        // Докрутили до верха — подгрузить более раннее.
+        onContentYChanged: {
+            if (page.open && !settling && count > 0 && !model.atStart && contentY - originY < 240)
+                Qt.callLater(model.loadOlder)
+        }
+        Timer {
+            id: settle
+            interval: 400
+            onTriggered: list.settling = false
+        }
 
         Connections {
             target: page.model
+            // Список перечитан целиком и встаёт заново.
+            function onModelReset() {
+                list.settling = true
+                settle.restart()
+                if (list.pinned)
+                    Qt.callLater(list.positionViewAtEnd)
+            }
             function onChatIdChanged() {
                 list.pinned = true
+                list.settling = true
+                settle.restart()
+                page.dropDraft()
+                input.clear()
+                notice.text = ""
                 Qt.callLater(list.positionViewAtEnd)
             }
         }
 
-        ScrollBar.vertical: ScrollBar {}
+        ScrollBar.vertical: ScrollBar {
+            // Ползунок двигают мышью мимо жестов списка.
+            onPressedChanged: if (!pressed) list.pinned = list.atYEnd
+        }
 
         // Касание переписки уводит фокус из поля ввода, а с ним клавиатуру.
         TapHandler {
@@ -87,120 +216,542 @@ Page {
             onTapped: page.forceActiveFocus()
         }
 
-        delegate: Item {
-            id: row
-
-            required property string body
-            required property bool mine
-            required property string author
-            required property double wallMs
-            required property string status
-            required property bool edited
+        header: Item {
+            readonly property bool shown: page.model !== null && page.model.atStart
 
             width: ListView.view.width
-            height: bubble.height
+            height: shown ? 32 : 0
 
-            Rectangle {
-                id: bubble
+            Label {
+                anchors.centerIn: parent
+                visible: parent.shown
+                text: qsTr("Начало переписки")
+                opacity: 0.5
+                font.pixelSize: 12
+            }
+        }
 
-                readonly property int limit: Math.min(row.width * 0.8, 560)
+        delegate: Column {
+            id: row
 
-                anchors.right: row.mine ? parent.right : undefined
-                anchors.left: row.mine ? undefined : parent.left
-                width: Math.min(limit, Math.ceil(Math.max(content.implicitWidth, meta.implicitWidth)) + 26)
-                height: column.implicitHeight + 16
-                radius: 14
-                color: row.mine
-                    ? Qt.alpha(Material.accent, 0.25)
-                    : Qt.alpha(Material.foreground, 0.08)
+            required property string msgId
+            required property string body
+            required property string html
+            required property string htmlOpen
+            required property bool mine
+            required property string author
+            required property bool startsRun
+            required property double wallMs
+            required property double prevWallMs
+            required property string status
+            required property bool edited
+            required property bool forwarded
+            required property string reactions
+            required property string replyId
+            required property string replyAuthor
+            required property string replyText
+            required property string files
+            required property bool canEdit
+            required property string card
+            required property string plain
 
-                // Долгое нажатие (или правая кнопка) — скопировать сообщение.
-                TapHandler {
-                    acceptedButtons: Qt.LeftButton | Qt.RightButton
-                    onLongPressed: copyBar.offer(bubble, row.body)
-                    onTapped: (point, button) => {
-                        if (button === Qt.RightButton)
-                            copyBar.offer(bubble, row.body)
+            // Спойлер открывается касанием и закрывается, когда строка уходит.
+            property bool revealed: false
+
+            width: ListView.view.width
+            spacing: 4
+
+            Label {
+                width: parent.width
+                visible: row.prevWallMs === 0 || page.dayStart(row.prevWallMs) !== page.dayStart(row.wallMs)
+                topPadding: 8
+                bottomPadding: 4
+                horizontalAlignment: Text.AlignHCenter
+                text: page.dayLabel(row.wallMs)
+                opacity: 0.6
+                font.pixelSize: 12
+            }
+
+            Item {
+                width: parent.width
+                height: bubble.height
+
+                Rectangle {
+                    id: bubble
+
+                    readonly property int limit: Math.min(row.width * 0.8, 560)
+
+                    anchors.right: row.mine ? parent.right : undefined
+                    anchors.left: row.mine ? undefined : parent.left
+                    width: Math.min(limit, Math.ceil(column.implicitWidth) + 26)
+                    height: column.implicitHeight + 16
+                    radius: 14
+                    color: row.mine
+                        ? Qt.alpha(Material.accent, 0.25)
+                        : Qt.alpha(Material.foreground, 0.08)
+                    border.width: page.flashId === row.msgId ? 2 : 0
+                    border.color: Material.accent
+
+                    // Касание открывает спойлер; долгое нажатие или правая
+                    // кнопка — меню сообщения.
+                    TapHandler {
+                        acceptedButtons: Qt.LeftButton | Qt.RightButton
+                        onLongPressed: menu.offer(bubble, row)
+                        onTapped: (point, button) => {
+                            if (button === Qt.RightButton)
+                                menu.offer(bubble, row)
+                            else if (row.htmlOpen !== "")
+                                row.revealed = !row.revealed
+                        }
                     }
-                }
 
-                ColumnLayout {
-                    id: column
+                    ColumnLayout {
+                        id: column
 
-                    anchors.fill: parent
-                    anchors.margins: 8
-                    anchors.leftMargin: 12
-                    anchors.rightMargin: 12
-                    spacing: 2
+                        anchors.fill: parent
+                        anchors.margins: 8
+                        anchors.leftMargin: 12
+                        anchors.rightMargin: 12
+                        spacing: 3
 
-                    Label {
-                        Layout.fillWidth: true
-                        visible: !row.mine && row.author !== ""
-                        text: row.author
-                        color: Material.accent
-                        font.pixelSize: 12
-                        elide: Text.ElideRight
-                    }
-                    // Текст сообщения — чужие данные. Только простой текст:
-                    // разметка Qt умеет картинки по ссылке, а это запрос
-                    // в сеть без ведома человека.
-                    Label {
-                        id: content
+                        Label {
+                            Layout.fillWidth: true
+                            visible: !row.mine && row.author !== "" && row.startsRun
+                            text: row.author
+                            textFormat: Text.PlainText
+                            color: Material.accent
+                            font.pixelSize: 12
+                            elide: Text.ElideRight
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            visible: row.forwarded
+                            text: qsTr("Переслано")
+                            font.italic: true
+                            font.pixelSize: 12
+                            opacity: 0.7
+                        }
 
-                        Layout.fillWidth: true
-                        text: row.body
-                        textFormat: Text.PlainText
-                        wrapMode: Text.Wrap
-                        font.pixelSize: 15
-                    }
-                    Label {
-                        id: meta
+                        // Цитата: касание ведёт к сообщению, если оно загружено.
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredWidth: Math.max(quoteName.implicitWidth, Math.min(quoteBody.implicitWidth, 260)) + 16
+                            visible: row.replyId !== ""
+                            implicitHeight: quote.implicitHeight + 8
+                            radius: 6
+                            color: Qt.alpha(Material.foreground, 0.07)
 
-                        Layout.alignment: Qt.AlignRight
-                        text: (row.edited ? "изменено  " : "")
-                            + Qt.formatTime(new Date(row.wallMs), "hh:mm")
-                            + (row.mine ? "  " + page.statusMark(row.status) : "")
-                        opacity: 0.6
-                        font.pixelSize: 11
+                            Rectangle {
+                                width: 3
+                                height: parent.height
+                                radius: 2
+                                color: Material.accent
+                            }
+                            ColumnLayout {
+                                id: quote
+
+                                anchors.fill: parent
+                                anchors.margins: 4
+                                anchors.leftMargin: 10
+                                spacing: 0
+
+                                Label {
+                                    id: quoteName
+                                    Layout.fillWidth: true
+                                    visible: row.replyText !== "\u0001"
+                                    text: page.quoteAuthor(row.replyAuthor)
+                                    textFormat: Text.PlainText
+                                    color: Material.accent
+                                    font.pixelSize: 12
+                                    elide: Text.ElideRight
+                                }
+                                Label {
+                                    id: quoteBody
+                                    Layout.fillWidth: true
+                                    text: row.replyText === "\u0001" ? qsTr("Сообщение недоступно") : row.replyText
+                                    textFormat: Text.PlainText
+                                    font.pixelSize: 13
+                                    font.italic: row.replyText === "\u0001"
+                                    opacity: 0.8
+                                    elide: Text.ElideRight
+                                    maximumLineCount: 1
+                                }
+                            }
+                            TapHandler {
+                                onTapped: page.jumpTo(row.replyId)
+                            }
+                        }
+
+                        // Карточка человека. Проверить её нечем: показываем
+                        // отпечаток — единственное, что можно сверить голосом.
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            visible: row.card !== ""
+                            spacing: 0
+
+                            Label {
+                                Layout.fillWidth: true
+                                text: "👤 " + row.card.split("\n")[0]
+                                textFormat: Text.PlainText
+                                font.pixelSize: 15
+                                elide: Text.ElideRight
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                text: row.card.split("\n")[1] || ""
+                                textFormat: Text.PlainText
+                                font.family: "monospace"
+                                font.pixelSize: 11
+                                opacity: 0.7
+                                wrapMode: Text.WrapAnywhere
+                            }
+                        }
+
+                        // Вложения пока только названы: работа с файлами впереди.
+                        Label {
+                            Layout.fillWidth: true
+                            visible: row.files !== ""
+                            text: row.files.split("\n").map(name => "📎 " + name).join("\n")
+                            textFormat: Text.PlainText
+                            wrapMode: Text.WrapAnywhere
+                            font.pixelSize: 14
+                        }
+
+                        // Разметку пишет наш разбор (см. markup.rs): чужой
+                        // HTML в ней экранирован, картинок по ссылке нет.
+                        Label {
+                            id: content
+
+                            Layout.fillWidth: true
+                            visible: row.body !== ""
+                            text: row.revealed && row.htmlOpen !== "" ? row.htmlOpen : row.html
+                            textFormat: Text.StyledText
+                            wrapMode: Text.Wrap
+                            font.pixelSize: 15
+                            linkColor: Material.accent
+                            onLinkActivated: link => linkDialog.ask(link)
+
+                            HoverHandler {
+                                cursorShape: content.hoveredLink !== "" ? Qt.PointingHandCursor : Qt.ArrowCursor
+                            }
+                        }
+
+                        Flow {
+                            Layout.fillWidth: true
+                            visible: row.reactions !== ""
+                            spacing: 4
+
+                            Repeater {
+                                model: row.reactions === "" ? [] : row.reactions.split("\n")
+
+                                delegate: Rectangle {
+                                    id: chip
+
+                                    required property string modelData
+                                    readonly property var parts: modelData.split("\t")
+                                    readonly property bool own: parts[2] === "1"
+
+                                    width: chipLabel.implicitWidth + 14
+                                    height: 24
+                                    radius: 12
+                                    color: own ? Qt.alpha(Material.accent, 0.35) : Qt.alpha(Material.foreground, 0.1)
+
+                                    Label {
+                                        id: chipLabel
+                                        anchors.centerIn: parent
+                                        text: chip.parts[0] + (chip.parts[1] !== "1" ? " " + chip.parts[1] : "")
+                                        textFormat: Text.PlainText
+                                        font.pixelSize: 13
+                                    }
+                                    TapHandler {
+                                        onTapped: page.tell(page.model.react(row.msgId, chip.own ? "" : chip.parts[0]))
+                                    }
+                                }
+                            }
+                        }
+
+                        Label {
+                            id: meta
+
+                            Layout.alignment: Qt.AlignRight
+                            text: (row.edited ? qsTr("изменено") + "  " : "")
+                                + Qt.formatTime(new Date(row.wallMs), "hh:mm")
+                                + (row.mine ? "  " + page.statusMark(row.status) : "")
+                            color: row.status === "undeliverable" ? Material.color(Material.Red) : Material.foreground
+                            opacity: row.status === "undeliverable" ? 1 : 0.6
+                            font.pixelSize: 11
+
+                            HoverHandler { id: metaHover }
+                            ToolTip.visible: metaHover.hovered && row.mine && row.status !== ""
+                            ToolTip.text: page.statusText(row.status)
+                        }
                     }
                 }
             }
         }
     }
 
-    TextEdit {
-        id: clipboard
-        visible: false
+    RoundButton {
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.margins: 12
+        visible: page.open && !list.atYEnd && list.count > 0
+        text: "↓"
+        font.pixelSize: 18
+        ToolTip.visible: hovered
+        ToolTip.text: qsTr("К последним сообщениям")
+        onClicked: {
+            list.pinned = true
+            list.positionViewAtEnd()
+        }
     }
+
+    // --- Меню сообщения ------------------------------------------------------
+
+    // Не Menu: меню забирает фокус у поля ввода, а с ним уходит клавиатура.
     Popup {
-        id: copyBar
+        id: menu
 
-        property string body: ""
+        property var row: null
 
-        function offer(bubble, text) {
-            body = text
+        function offer(bubble, row) {
+            menu.row = row
             const at = bubble.mapToItem(page, 0, 0)
-            x = Math.max(0, Math.min(at.x, page.width - implicitWidth))
-            y = at.y - implicitHeight
+            x = Math.max(0, Math.min(at.x, page.width - width))
+            y = Math.max(0, Math.min(at.y, page.height - height))
+            open()
+        }
+        function act(what) {
+            close()
+            what()
+        }
+
+        padding: 4
+        margins: 8
+        focus: false
+
+        component Entry: ItemDelegate {
+            Layout.fillWidth: true
+            focusPolicy: Qt.NoFocus
+            height: 40
+        }
+
+        contentItem: ColumnLayout {
+            spacing: 0
+
+            Row {
+                Layout.alignment: Qt.AlignHCenter
+
+                Repeater {
+                    model: ["👍", "❤️", "😂", "😮", "😢", "🙏"]
+
+                    delegate: ToolButton {
+                        required property string modelData
+                        text: modelData
+                        font.pixelSize: 20
+                        focusPolicy: Qt.NoFocus
+                        onClicked: menu.act(() => page.tell(page.model.react(menu.row.msgId, modelData)))
+                    }
+                }
+            }
+            Entry {
+                text: qsTr("Ответить")
+                onClicked: menu.act(() => {
+                    page.editId = ""
+                    page.replyId = menu.row.msgId
+                    page.replyLine = menu.row.plain
+                    input.forceActiveFocus()
+                })
+            }
+            Entry {
+                visible: menu.row !== null && menu.row.body !== ""
+                text: qsTr("Копировать текст")
+                onClicked: menu.act(() => page.copy(menu.row.body))
+            }
+            Entry {
+                visible: menu.row !== null && menu.row.canEdit
+                text: qsTr("Изменить")
+                onClicked: menu.act(() => {
+                    page.replyId = ""
+                    page.editId = menu.row.msgId
+                    input.text = menu.row.body
+                    input.forceActiveFocus()
+                    input.cursorPosition = input.length
+                })
+            }
+            Entry {
+                text: qsTr("Переслать")
+                onClicked: menu.act(() => {
+                    forwardDialog.msgId = menu.row.msgId
+                    forwardDialog.open()
+                })
+            }
+            Entry {
+                visible: menu.row !== null && menu.row.mine && menu.row.status === "undeliverable"
+                    && menu.row.body !== "" && menu.row.files === ""
+                text: qsTr("Отправить ещё раз")
+                onClicked: menu.act(() => page.tell(page.model.resend(menu.row.msgId)))
+            }
+            Entry {
+                text: qsTr("Удалить у себя")
+                onClicked: menu.act(() => removal.ask(menu.row.msgId, false))
+            }
+            Entry {
+                visible: menu.row !== null && menu.row.mine
+                text: qsTr("Удалить у всех")
+                Material.foreground: Material.Red
+                onClicked: menu.act(() => removal.ask(menu.row.msgId, true))
+            }
+        }
+    }
+
+    // --- Диалоги -------------------------------------------------------------
+
+    Dialog {
+        id: removal
+
+        property string msgId: ""
+        property bool forAll: false
+
+        function ask(msgId, forAll) {
+            removal.msgId = msgId
+            removal.forAll = forAll
             open()
         }
 
-        padding: 2
-        margins: 4
-        focus: false
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(parent.width - 32, 420)
+        modal: true
+        title: forAll ? qsTr("Удалить у всех?") : qsTr("Удалить у себя?")
+        onAccepted: page.tell(page.model.remove(msgId, forAll))
 
-        contentItem: ToolButton {
-            text: "Копировать"
-            focusPolicy: Qt.NoFocus
-            font.pixelSize: 14
-            onClicked: {
-                clipboard.text = copyBar.body
-                clipboard.selectAll()
-                clipboard.copy()
-                copyBar.close()
+        ColumnLayout {
+            anchors.fill: parent
+
+            // Слова ядра: «удалить у всех» — просьба, а не обещание.
+            Label {
+                Layout.fillWidth: true
+                text: removal.forAll ? Session.retractionNotice : Session.deletionNotice
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+            }
+        }
+
+        footer: DialogButtonBox {
+            Button {
+                flat: true
+                text: qsTr("Отмена")
+                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
+            }
+            Button {
+                flat: true
+                text: removal.forAll ? qsTr("Удалить у всех") : qsTr("Удалить у себя")
+                Material.foreground: Material.Red
+                DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
             }
         }
     }
+
+    Dialog {
+        id: forwardDialog
+
+        property string msgId: ""
+
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(parent.width - 32, 420)
+        height: Math.min(parent.height - 64, 520)
+        modal: true
+        title: qsTr("Переслать в...")
+        standardButtons: Dialog.Cancel
+
+        ColumnLayout {
+            anchors.fill: parent
+
+            Label {
+                Layout.fillWidth: true
+                text: Session.forwardNotice
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                opacity: 0.7
+                font.pixelSize: 12
+            }
+            ListView {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                model: page.chats
+
+                delegate: ItemDelegate {
+                    required property string chatId
+                    required property string title
+
+                    width: ListView.view.width
+                    text: title
+                    onClicked: {
+                        page.tell(page.model.forward(forwardDialog.msgId, chatId))
+                        forwardDialog.close()
+                    }
+                }
+            }
+        }
+    }
+
+    // Ссылку открываем, только показав, куда она ведёт: подпись в сообщении
+    // выбирает собеседник, и она может говорить одно, а адрес — другое.
+    Dialog {
+        id: linkDialog
+
+        property string link: ""
+
+        function ask(link) {
+            linkDialog.link = link
+            open()
+        }
+
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(parent.width - 32, 460)
+        modal: true
+        title: qsTr("Открыть ссылку?")
+        onAccepted: Qt.openUrlExternally(link)
+
+        ColumnLayout {
+            anchors.fill: parent
+
+            Label {
+                Layout.fillWidth: true
+                text: linkDialog.link
+                textFormat: Text.PlainText
+                font.family: "monospace"
+                wrapMode: Text.WrapAnywhere
+            }
+        }
+
+        footer: DialogButtonBox {
+            Button {
+                flat: true
+                text: qsTr("Копировать")
+                onClicked: {
+                    page.copy(linkDialog.link)
+                    linkDialog.close()
+                }
+            }
+            Button {
+                flat: true
+                text: qsTr("Отмена")
+                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
+            }
+            Button {
+                flat: true
+                text: qsTr("Открыть")
+                DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
+            }
+        }
+    }
+
+    // --- Поле ввода ----------------------------------------------------------
 
     footer: ToolBar {
         visible: page.open
@@ -211,14 +762,63 @@ Page {
             spacing: 0
 
             Label {
-                id: refusal
+                id: notice
 
                 Layout.fillWidth: true
                 Layout.leftMargin: 12
+                Layout.rightMargin: 12
                 visible: text !== ""
                 wrapMode: Text.Wrap
                 color: Material.color(Material.Red)
             }
+
+            // Что сейчас делает поле: отвечает или правит.
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.leftMargin: 12
+                visible: page.replyId !== "" || page.editId !== ""
+                spacing: 8
+
+                Rectangle {
+                    Layout.preferredWidth: 3
+                    Layout.fillHeight: true
+                    radius: 2
+                    color: Material.accent
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 0
+
+                    Label {
+                        Layout.fillWidth: true
+                        text: page.editId !== "" ? qsTr("Правка сообщения") : qsTr("Ответ: %1").arg(page.replyLine)
+                        textFormat: Text.PlainText
+                        color: Material.accent
+                        font.pixelSize: 13
+                        elide: Text.ElideRight
+                    }
+                    // Слова ядра: прежний текст собеседник мог уже прочитать.
+                    Label {
+                        Layout.fillWidth: true
+                        visible: page.editId !== ""
+                        text: Session.editNotice
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        opacity: 0.7
+                        font.pixelSize: 11
+                    }
+                }
+                ToolButton {
+                    text: "✕"
+                    focusPolicy: Qt.NoFocus
+                    onClicked: {
+                        if (page.editId !== "")
+                            input.clear()
+                        page.dropDraft()
+                    }
+                }
+            }
+
             RowLayout {
                 Layout.fillWidth: true
                 Layout.leftMargin: 8
@@ -228,37 +828,34 @@ Page {
                     id: input
 
                     Layout.fillWidth: true
-                    placeholderText: "Сообщение"
+                    placeholderText: qsTr("Сообщение")
                     wrapMode: TextEdit.Wrap
                     selectByMouse: true
                     persistentSelection: true
 
                     TextTools { edit: input }
 
-                    // Enter отправляет, Shift+Enter переносит строку.
+                    // Enter отправляет, Shift+Enter переносит строку,
+                    // Esc бросает ответ или правку.
                     Keys.onPressed: event => {
                         const enter = event.key === Qt.Key_Return || event.key === Qt.Key_Enter
                         if (enter && !(event.modifiers & Qt.ShiftModifier)) {
                             event.accepted = true
-                            send.clicked()
+                            page.submit()
+                        } else if (event.key === Qt.Key_Escape && (page.replyId !== "" || page.editId !== "")) {
+                            event.accepted = true
+                            if (page.editId !== "")
+                                input.clear()
+                            page.dropDraft()
                         }
                     }
                 }
                 ToolButton {
-                    id: send
-
-                    text: "➤"
+                    text: page.editId !== "" ? "✓" : "➤"
                     font.pixelSize: 20
+                    focusPolicy: Qt.NoFocus
                     enabled: input.text.trim() !== ""
-                    onClicked: {
-                        if (input.text.trim() === "")
-                            return
-                        refusal.text = page.model.send(input.text)
-                        if (refusal.text === "") {
-                            list.pinned = true
-                            input.clear()
-                        }
-                    }
+                    onClicked: page.submit()
                 }
             }
         }
