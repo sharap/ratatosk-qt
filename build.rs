@@ -35,6 +35,7 @@ fn main() {
                 "qml/CompanionDialog.qml",
                 "qml/PairedDevices.qml",
                 "qml/DialogButtons.qml",
+                "qml/StateSwitch.qml",
             ]),
     )
     .qt_module("Quick")

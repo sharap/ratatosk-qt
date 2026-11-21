@@ -64,7 +64,12 @@ Page {
         if (kind === "voice" && player.fileId === fileId)
             return player.toggle()
         // Сначала на диск: плеер читает файл, а не базу.
-        files.save(fileId, name, kind)
+        // OpenGL ES 2 (PinePhone) показывает полосами ролик, чья ширина
+        // не кратна 64: такому видеоядру ролик сначала подгоняется.
+        const weak = GraphicsInfo.api === GraphicsInfo.OpenGL && GraphicsInfo.majorVersion < 3
+        if (kind === "video" && weak)
+            tell(qsTr("Готовлю видео к показу…"))
+        files.save(fileId, name, kind === "video" && weak ? "video-fit" : kind)
     }
     function startRecording() {
         const refusal = voice.start()

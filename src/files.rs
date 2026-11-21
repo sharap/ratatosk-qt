@@ -119,6 +119,7 @@ pub mod qobject {
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
+use std::process::{Command, Stdio};
 use std::sync::Mutex;
 
 use cxx_qt::Threading;
@@ -625,6 +626,14 @@ impl qobject::Files {
                 data::Open::Client(client) => write_file(client, &raw_id, &destination, progress),
                 data::Open::Companion(companion) => fetch_from_phone(companion, &raw_id, &destination, progress),
             };
+            // Слабому видеоядру ролик подгоняется по ширине; дальше это
+            // обычное видеосообщение.
+            let (destination, purpose) = if purpose == "video-fit" {
+                let fitted = if done.is_ok() { fit_video(&destination) } else { None };
+                (fitted.unwrap_or(destination), "video".to_owned())
+            } else {
+                (destination, purpose)
+            };
             let _ = qt_thread.queue(move |files| match done {
                 Ok(()) => files.saved(
                     QString::from(&hex),
@@ -730,5 +739,72 @@ mod tests {
         assert_eq!(local_path("file:///home/u/%D1%84%D0%B0%D0%B9%D0%BB%20a.txt"), PathBuf::from("/home/u/файл a.txt"));
         assert_eq!(local_path("/plain/path"), PathBuf::from("/plain/path"));
         assert_eq!(local_path("file:///a%zz"), PathBuf::from("/a%zz"));
+    }
+}
+
+/// Ширина, с которой ролик показывает и слабое видеоядро.
+///
+/// OpenGL ES 2 не умеет принимать строки текстуры с отступом, а декодер
+/// выравнивает строки кадра на 64 точки (цветовые плоскости вдвое уже —
+/// на 32). Qt этого не учитывает, и ролик любой другой ширины выходит
+/// полосатым: проверено на PinePhone — 640 и 704 показываются, 480, 720
+/// и 736 нет.
+fn fitting_width(width: u32) -> u32 {
+    (width / 64).max(1) * 64
+}
+
+/// Копия ролика с шириной, кратной 64, рядом с исходной; `None` — подгонять
+/// не нужно или не вышло (тогда показывается исходный).
+fn fit_video(source: &Path) -> Option<PathBuf> {
+    let probe = Command::new("ffprobe")
+        .args(["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width", "-of", "csv=p=0"])
+        .arg(source)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    let width: u32 = String::from_utf8_lossy(&probe.stdout).trim().trim_end_matches(',').parse().ok()?;
+    let target = fitting_width(width);
+    if target == width {
+        return None;
+    }
+    let fitted = source.with_extension("fit.mp4");
+    if fitted.exists() {
+        return Some(fitted);
+    }
+    // Сначала под временным именем: оборванная перекодировка не должна
+    // остаться в кэше под видом готовой.
+    let partial = source.with_extension("part.mp4");
+    let done = Command::new("ffmpeg")
+        .args(["-v", "error", "-y", "-i"])
+        .arg(source)
+        .args(["-vf", &format!("scale={target}:-2"), "-c:v", "libx264", "-preset", "ultrafast", "-crf", "24"])
+        .args(["-pix_fmt", "yuv420p", "-c:a", "copy"])
+        .arg(&partial)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success());
+    if done && std::fs::rename(&partial, &fitted).is_ok() {
+        Some(fitted)
+    } else {
+        let _ = std::fs::remove_file(&partial);
+        None
+    }
+}
+
+#[cfg(test)]
+mod fit_tests {
+    use super::fitting_width;
+
+    #[test]
+    fn width_is_rounded_down_to_64() {
+        assert_eq!(fitting_width(720), 704);
+        assert_eq!(fitting_width(480), 448);
+        assert_eq!(fitting_width(736), 704);
+        assert_eq!(fitting_width(640), 640);
+        assert_eq!(fitting_width(1920), 1920);
+        assert_eq!(fitting_width(40), 64);
     }
 }

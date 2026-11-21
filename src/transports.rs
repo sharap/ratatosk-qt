@@ -337,13 +337,25 @@ impl qobject::Transports {
         self.refresh();
     }
 
-    pub fn set_enabled(self: Pin<&mut Self>, name: &QString, enabled: bool) -> QString {
+    pub fn set_enabled(mut self: Pin<&mut Self>, name: &QString, enabled: bool) -> QString {
         let (Some(core), Some(transport)) = (account::core(), transport(&name.to_string())) else {
             return closed();
         };
-        let done = verdict(core.client.set_transport_enabled(transport, enabled));
-        self.refresh();
-        done
+        let result = core.client.set_transport_enabled(transport, enabled);
+        // Команда принята, но исполнится не сразу: чтение состояния прямо
+        // сейчас вернуло бы прежнее. Показываем то, о чём просили; окно
+        // перечитывает состояние само и поправит, если ядро решит иначе.
+        if result.is_ok() {
+            match transport {
+                FfiTransport::Lan => self.as_mut().set_lan_enabled(enabled),
+                FfiTransport::Onion => self.as_mut().set_tor_enabled(enabled),
+                FfiTransport::Mail => self.as_mut().set_mail_enabled(enabled),
+                FfiTransport::Bt => self.as_mut().set_bt_enabled(enabled),
+                #[allow(unreachable_patterns)]
+                _ => self.as_mut().refresh(),
+            }
+        }
+        verdict(result)
     }
 
     #[allow(clippy::too_many_arguments)]

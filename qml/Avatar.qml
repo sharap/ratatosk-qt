@@ -65,12 +65,11 @@ Item {
     Canvas {
         id: canvas
 
-        // Точек на холсте — по плотности экрана: иначе на телефоне мыльно.
-        readonly property real density: Screen.devicePixelRatio
-
+        // Размер холста не задаётся: плотность экрана холст учитывает сам,
+        // а холст крупнее элемента показывал бы только свой угол — на экране
+        // телефона с двойной плотностью от лица оставалась четверть.
         anchors.fill: parent
         visible: avatar.pictured
-        canvasSize: Qt.size(Math.ceil(width * density), Math.ceil(height * density))
         onImageLoaded: requestPaint()
         Component.onCompleted: if (avatar.source !== "") loadImage(avatar.source)
 
@@ -79,8 +78,8 @@ Item {
             ctx.reset()
             if (avatar.source === "" || !isImageLoaded(avatar.source))
                 return
-            const side = canvasSize.width
-            const radius = avatar.radius * density
+            const side = width
+            const radius = avatar.radius
             // Форма: круг или скруглённый квадрат.
             ctx.beginPath()
             ctx.moveTo(radius, 0)

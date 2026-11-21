@@ -89,6 +89,18 @@ DetailPage {
         confirm.ask(texts, () => { page.tell(mesh.switchMode(to)); transports.refresh() })
     }
 
+    // Состояние транспортов — пока экран открыт: команда исполняется
+    // не сразу, а готовность (сеть поднялась, ящик ответил) приходит ещё
+    // позже и без события.
+    Timer {
+        interval: 2000
+        repeat: true
+        running: page.visible
+        onTriggered: {
+            page.transports.refresh()
+            page.nostr.refresh()
+        }
+    }
     // Живые пиры и реле — пока экран открыт.
     Timer {
         interval: 3000
@@ -186,16 +198,14 @@ DetailPage {
         name: qsTr("LAN транспорт")
         hint: qsTr("Подключаться к контактам в локальной сети")
 
-        Switch {
-            checked: page.transports.lanEnabled
+        StateSwitch {
+            on: page.transports.lanEnabled
             // Включение — только после слов ядра о том, что оно раскрывает.
-            onToggled: {
-                if (checked) {
-                    checked = false
+            onAsked: want => {
+                if (want)
                     lanWarning.open()
-                } else {
+                else
                     page.tell(page.transports.setEnabled("lan", false))
-                }
             }
         }
     }
@@ -210,19 +220,19 @@ DetailPage {
                     : qsTr("Использовать Tor для анонимного общения")
         hintColor: page.transports.torBlocked !== "" ? Material.color(Material.Red) : Material.foreground
 
-        Switch {
-            checked: page.transports.torEnabled
-            onToggled: page.tell(page.transports.setEnabled("onion", checked))
+        StateSwitch {
+            on: page.transports.torEnabled
+            onAsked: want => page.tell(page.transports.setEnabled("onion", want))
         }
     }
     Row {
         name: qsTr("Почтовый транспорт")
         hint: qsTr("Использовать электронную почту (chatmail) как резервный канал")
 
-        Switch {
-            checked: page.transports.mailEnabled
+        StateSwitch {
+            on: page.transports.mailEnabled
             enabled: page.transports.mailConfigured
-            onToggled: page.tell(page.transports.setEnabled("mail", checked))
+            onAsked: want => page.tell(page.transports.setEnabled("mail", want))
         }
     }
     ColumnLayout {
@@ -280,12 +290,11 @@ DetailPage {
         hintColor: page.transports.btEnabled && !page.transports.btReady
             ? Material.color(Material.Orange) : Material.foreground
 
-        Switch {
-            checked: page.transports.btEnabled
-            onToggled: {
-                if (!checked)
+        StateSwitch {
+            on: page.transports.btEnabled
+            onAsked: want => {
+                if (!want)
                     return page.tell(page.transports.setEnabled("bt", false))
-                checked = false
                 confirm.title = qsTr("Bluetooth")
                 confirm.acceptText = qsTr("Включить")
                 confirm.ask([qsTr("Пока Bluetooth включён, компьютер постоянно объявляет себя в эфире и слушает его: любой рядом с Bluetooth-сканером видит, что здесь работает Ratatosk, — как в локальной сети, но без сети вовсе. Содержимое переписки эфиром не раскрывается.")],
@@ -413,12 +422,11 @@ DetailPage {
         name: qsTr("Nostr")
         hint: qsTr("Доставка через реле, когда собеседник не в сети")
 
-        Switch {
-            checked: page.nostr.enabled
-            onToggled: {
-                if (!checked)
+        StateSwitch {
+            on: page.nostr.enabled
+            onAsked: want => {
+                if (!want)
                     return page.tell(page.nostr.switchOn(false))
-                checked = false
                 confirm.title = qsTr("Nostr")
                 confirm.acceptText = qsTr("Включить")
                 confirm.ask([page.nostr.warning, page.nostr.noFilesNotice],
@@ -485,12 +493,11 @@ DetailPage {
             name: qsTr("Мимо Tor")
             hint: qsTr("Только там, где Tor недоступен")
 
-            Switch {
-                checked: page.nostr.direct
-                onToggled: {
-                    if (!checked)
+            StateSwitch {
+                on: page.nostr.direct
+                onAsked: want => {
+                    if (!want)
                         return page.tell(page.nostr.switchDirect(false))
-                    checked = false
                     confirm.title = qsTr("Мимо Tor")
                     confirm.acceptText = qsTr("Включить")
                     confirm.ask([page.nostr.directWarning], () => page.tell(page.nostr.switchDirect(true)))
@@ -556,13 +563,12 @@ DetailPage {
             ? qsTr("Выключение стирает уже сохранённое. Без копии окно показывает только то, что приехало с телефона в этот раз.")
             : qsTr("Сохранять копию переписки на этом компьютере для работы без телефона")
 
-        Switch {
-            checked: Session.companionCache
-            onToggled: {
-                if (!checked)
+        StateSwitch {
+            on: Session.companionCache
+            onAsked: want => {
+                if (!want)
                     return page.tell(Session.switchCompanionCache(false))
                 // Чего это шифрование не даёт — до включения.
-                checked = false
                 confirm.title = qsTr("Что даёт и чего не даёт этот файл")
                 confirm.acceptText = qsTr("Включить")
                 confirm.ask([qsTr("Копия переписки шифруется, но ключ выводится из ссылки сопряжения, которая лежит на этой же машине. Значит защита работает против скопированного файла и резервной копии — и не работает против забранного компьютера.")],
