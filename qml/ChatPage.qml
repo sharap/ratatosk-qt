@@ -20,6 +20,97 @@ Page {
     property bool ctrlEnter: false
     // Вложения: действия и живой ход передач по идентификатору файла.
     property Files files: null
+    // Запись голоса и разбор имён голосовых и видеосообщений.
+    property Voice voice: null
+    // Плеер и просмотр видео грузятся отдельно: модуля QtMultimedia
+    // в системе может не быть.
+    readonly property var player: playerLoader.item
+    property double recordingSince: 0
+    property int recordingSeconds: 0
+
+    function clock(seconds) {
+        return Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0")
+    }
+    // Имя для сохранения на диск: человек ищет запись по дате, а система
+    // выбирает приложение по расширению. Сырое «12345.voice.ogg» не годится.
+    function humanName(name, wallMs) {
+        const kind = voice.kindOf(name)
+        if (kind === "")
+            return name
+        const stamp = Qt.formatDateTime(new Date(wallMs), "yyyy-MM-dd HH-mm")
+        return kind === "voice" ? qsTr("Голосовое") + " " + stamp + ".ogg"
+            : qsTr("Видеосообщение") + " " + stamp + ".mp4"
+    }
+    function playMedia(fileId, name) {
+        const kind = voice.kindOf(name)
+        if (kind === "voice" && player === null || kind === "video" && videoLoader.item === null)
+            return tell(qsTr("Проигрывать нечем: в системе нет модуля Qt Multimedia"))
+        if (kind === "voice" && player.fileId === fileId)
+            return player.toggle()
+        // Сначала на диск: плеер читает файл, а не базу.
+        files.save(fileId, name, kind)
+    }
+    function startRecording() {
+        const refusal = voice.start()
+        tell(refusal)
+        if (refusal === "") {
+            recordingSince = Date.now()
+            recordingSeconds = 0
+        }
+    }
+
+    // Останавливает звук и выгружает плеер с просмотром видео.
+    function releaseMedia() {
+        if (voice !== null && voice.recording)
+            voice.cancel()
+        if (player !== null)
+            player.stop()
+        if (videoLoader.item !== null)
+            videoLoader.item.close()
+        playerLoader.active = false
+        videoLoader.active = false
+    }
+
+    Loader {
+        id: playerLoader
+        source: "Player.qml"
+    }
+    Loader {
+        id: videoLoader
+        source: "VideoViewer.qml"
+    }
+    Connections {
+        target: playerLoader.item
+        function onFailed(reason) {
+            page.tell(reason)
+        }
+    }
+    Connections {
+        target: videoLoader.item
+        function onFailed(reason) {
+            page.tell(reason)
+        }
+    }
+    Timer {
+        interval: 500
+        repeat: true
+        running: page.voice !== null && page.voice.recording
+        onTriggered: page.recordingSeconds = Math.floor((Date.now() - page.recordingSince) / 1000)
+    }
+    Connections {
+        target: page.voice
+        function onRecorded(path, durationMs, peaks) {
+            // Волна — в превью вложения: по ней запись видна до приёма.
+            waveform.draw(peaks.split(",").map(Number), preview => {
+                page.tell(page.files.send(page.model.chatId, path, preview, ""))
+                list.pinned = true
+                page.model.refresh()
+            })
+        }
+        function onFailed(reason) {
+            page.tell(reason)
+        }
+    }
     property var receivingOf: ({})
     property var sendingOf: ({})
     property var stalledOf: ({})
@@ -96,7 +187,16 @@ Page {
         }
         function onSaved(fileId, path, purpose) {
             page.savingOf = page.withEntry(page.savingOf, fileId, 1)
-            if (purpose === "view") {
+            // Вид обещает имя, а играть можно только то, что внутри и правда
+            // звук или видео: формат проверяется по сигнатуре.
+            if (purpose === "voice" || purpose === "video") {
+                if (!page.voice.looksLike(path, purpose))
+                    return page.tell(qsTr("Это не запись: внутри файла другой формат"))
+                if (purpose === "voice")
+                    page.player.play(fileId, path)
+                else
+                    videoLoader.item.show(path)
+            } else if (purpose === "view") {
                 viewer.fileId = fileId
                 viewer.show(page.baseName(path).replace(/^[0-9a-f]+_/, ""), path)
             } else if (purpose === "open") {
@@ -344,6 +444,11 @@ Page {
                 settle.restart()
                 page.dropDraft()
                 page.pending = []
+                // Запись и плеер относятся к прежнему чату.
+                if (page.voice !== null && page.voice.recording)
+                    page.voice.cancel()
+                if (page.player !== null)
+                    page.player.stop()
                 input.clear()
                 notice.text = ""
                 Qt.callLater(list.positionViewAtEnd)
@@ -595,8 +700,13 @@ Page {
                                 sendingOf: page.sendingOf
                                 stalledOf: page.stalledOf
                                 savingOf: page.savingOf
+                                voice: page.voice
+                                playingId: page.player !== null ? page.player.fileId : ""
+                                playing: page.player !== null && page.player.playing
+                                playPosition: page.player !== null ? page.player.position : 0
+                                onPlayRequested: (fileId, name) => page.playMedia(fileId, name)
                                 onOpenRequested: (fileId, name) => page.openFile(fileId, name)
-                                onSaveRequested: (fileId, name) => page.saveFile(fileId, name)
+                                onSaveRequested: (fileId, name) => page.saveFile(fileId, page.humanName(name, row.wallMs))
                                 // Принятие и отказ меняют запись о файле,
                                 // а события об этом ядро не шлёт.
                                 onRefused: reason => {
@@ -778,6 +888,62 @@ Page {
                     previews.grab()
                 else if (status === Image.Error)
                     previews.push("")
+            }
+        }
+    }
+
+    // Волна голосового картинкой: белые столбики по прозрачному, как
+    // рисует приложение на Compose, — чтобы оба клиента красили её одинаково.
+    Item {
+        id: waveform
+
+        property var peaks: []
+        property var done: null
+
+        function draw(peaks, done) {
+            waveform.peaks = peaks
+            waveform.done = done
+            canvas.requestPaint()
+        }
+
+        // За краем окна, но в сцене: невидимое снять нельзя.
+        x: -10000
+        y: 400
+        width: 240
+        height: 48
+
+        Canvas {
+            id: canvas
+
+            anchors.fill: parent
+            onPaint: {
+                const ctx = getContext("2d")
+                ctx.clearRect(0, 0, width, height)
+                const bars = 48
+                const step = width / bars
+                ctx.strokeStyle = "white"
+                ctx.lineWidth = 3
+                ctx.lineCap = "round"
+                for (let bar = 0; bar < bars; bar++) {
+                    const level = waveform.peaks.length > 0
+                        ? waveform.peaks[Math.min(waveform.peaks.length - 1, Math.floor(bar * waveform.peaks.length / bars))] : 0
+                    const tall = (height - 6) * Math.max(0.05, Math.min(1, level))
+                    const x = step * bar + step / 2
+                    ctx.beginPath()
+                    ctx.moveTo(x, (height - tall) / 2)
+                    ctx.lineTo(x, (height + tall) / 2)
+                    ctx.stroke()
+                }
+            }
+            onPainted: {
+                if (waveform.done === null)
+                    return
+                const done = waveform.done
+                waveform.done = null
+                canvas.grabToImage(result => {
+                    const target = Session.tempFile("wave.png")
+                    done(result.saveToFile(target) ? target : "")
+                })
             }
         }
     }
@@ -1182,11 +1348,40 @@ Page {
                 wrapMode: Text.Wrap
                 opacity: 0.7
             }
+            // Идёт запись голоса: вместо поля — время и два исхода.
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.leftMargin: 16
+                Layout.rightMargin: 8
+                visible: page.writable && page.voice !== null && page.voice.recording
+                spacing: 8
+
+                Label {
+                    text: "●"
+                    color: Material.color(Material.Red)
+                }
+                Label {
+                    Layout.fillWidth: true
+                    text: qsTr("Запись… %1").arg(page.clock(page.recordingSeconds))
+                }
+                Button {
+                    flat: true
+                    focusPolicy: Qt.NoFocus
+                    text: qsTr("Не отправлять")
+                    onClicked: page.voice.cancel()
+                }
+                Button {
+                    highlighted: true
+                    focusPolicy: Qt.NoFocus
+                    text: qsTr("Отправить")
+                    onClicked: page.voice.stop()
+                }
+            }
             RowLayout {
                 Layout.fillWidth: true
                 Layout.leftMargin: 8
                 Layout.rightMargin: 4
-                visible: page.writable
+                visible: page.writable && !(page.voice !== null && page.voice.recording)
 
                 ToolButton {
                     text: "📎"
@@ -1230,7 +1425,20 @@ Page {
                         }
                     }
                 }
+                // Пока писать нечего, на месте отправки — запись голоса.
                 ToolButton {
+                    visible: page.voice !== null && page.voice.available && page.editId === ""
+                        && input.text.trim() === "" && page.pending.length === 0
+                    text: "🎤"
+                    font.pixelSize: 18
+                    focusPolicy: Qt.NoFocus
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Записать голосовое")
+                    onClicked: page.startRecording()
+                }
+                ToolButton {
+                    visible: !(page.voice !== null && page.voice.available && page.editId === ""
+                        && input.text.trim() === "" && page.pending.length === 0)
                     text: page.editId !== "" ? "✓" : "➤"
                     font.pixelSize: 20
                     focusPolicy: Qt.NoFocus

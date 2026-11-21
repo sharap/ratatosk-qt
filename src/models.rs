@@ -291,7 +291,7 @@ use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{QByteArray, QHash, QHashPair_i32_QByteArray, QModelIndex, QString, QVariant, QVector};
 use ratatosk_ffi::{FfiAccount, FfiDeliveryStatus, FfiEvent, FfiMessage, RatatoskClient};
 
-use crate::{account, avatars, markup};
+use crate::{account, avatars, markup, voice};
 
 /// `Qt::UserRole`: роли модели начинаются с него.
 const USER_ROLE: i32 = 0x0100;
@@ -477,7 +477,7 @@ fn load_chats() -> Vec<ChatRow> {
         match message {
             // Вложение без подписи называется именем файла.
             Some(message) if message.body.is_empty() && !message.files.is_empty() => {
-                format!("📎 {}", message.files.iter().map(|file| file.name.as_str()).collect::<Vec<_>>().join(", "))
+                file_titles(&message.files)
             }
             Some(message) => markup::to_plain(&message.body),
             None => String::new(),
@@ -666,6 +666,24 @@ fn reaction_chips(message: &FfiMessage) -> String {
         .join("\n")
 }
 
+/// Вложения одной строкой — для списка чатов и цитаты. Запись называется
+/// своим видом: сырое «12345.voice.ogg» человеку не показывается нигде.
+fn file_titles(files: &[ratatosk_ffi::FfiFile]) -> String {
+    files
+        .iter()
+        .map(|file| {
+            if voice::voice_duration(&file.name).is_some() {
+                "🎤 Голосовое".to_owned()
+            } else if voice::video_duration(&file.name).is_some() {
+                "🎬 Видеосообщение".to_owned()
+            } else {
+                format!("📎 {}", file.name)
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// Что показать в цитате: автор и строка текста.
 fn quote_of(message: &FfiMessage) -> (String, String) {
     let author = if message.mine {
@@ -674,7 +692,7 @@ fn quote_of(message: &FfiMessage) -> (String, String) {
         message.author.clone().unwrap_or_default()
     };
     let text = if message.body.is_empty() && !message.files.is_empty() {
-        message.files.iter().map(|file| file.name.as_str()).collect::<Vec<_>>().join(", ")
+        file_titles(&message.files)
     } else {
         markup::to_plain(&message.body)
     };

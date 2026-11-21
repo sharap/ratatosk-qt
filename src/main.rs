@@ -12,6 +12,7 @@ mod prefs;
 mod seed;
 mod session;
 mod transports;
+mod voice;
 
 use std::time::Instant;
 

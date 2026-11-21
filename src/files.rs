@@ -76,8 +76,8 @@ pub mod qobject {
         fn preview(self: &Files, file_id: &QString) -> QString;
 
         /// Записывает вложение на диск на своём потоке; итог — `saved`
-        /// или `failed`. `purpose`: download — в папку загрузок, open
-        /// и view — во временную копию.
+        /// или `failed`. `purpose`: download — в папку загрузок, остальное
+        /// (open, view, voice, video) — во временную копию.
         #[qinvokable]
         fn save(self: Pin<&mut Files>, file_id: &QString, name: &QString, purpose: &QString);
 
@@ -274,6 +274,8 @@ fn media_cache_dir() -> PathBuf {
 }
 
 pub fn clear_media_cache() {
+    // Недоотправленные записи голоса — тоже расшифрованный звук на диске.
+    let _ = std::fs::remove_dir_all(account::root().join("cache").join("voice"));
     let dir = media_cache_dir();
     if let Ok(entries) = std::fs::read_dir(&dir) {
         for entry in entries.flatten() {

@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls.Material
+import QtQuick.Effects
 import QtQuick.Layouts
 import chat.ratatosk.qt
 
@@ -18,6 +19,24 @@ ColumnLayout {
     property var stalledOf: ({})
     property var savingOf: ({})
 
+    // Голосовые и видеосообщения: разбор имени и то, что сейчас играет.
+    required property Voice voice
+    property string playingId: ""
+    property bool playing: false
+    property real playPosition: 0
+
+    // voice, video или пусто — обычное вложение. Вид говорит, как показать;
+    // формат проверяется перед проигрыванием.
+    readonly property string kind: voice.kindOf(name)
+    readonly property double durationMs: voice.durationOf(name)
+    readonly property bool mine: playingId === fileId
+
+    function clock(ms) {
+        const seconds = Math.round(ms / 1000)
+        return Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0")
+    }
+
+    signal playRequested(string fileId, string name)
     signal openRequested(string fileId, string name)
     signal saveRequested(string fileId, string name)
     signal refused(string reason)
@@ -59,8 +78,8 @@ ColumnLayout {
         Layout.maximumHeight: 260
         Layout.preferredWidth: Math.min(260, implicitWidth)
         Layout.preferredHeight: implicitWidth > 0 ? Layout.preferredWidth * implicitHeight / implicitWidth : 0
-        visible: item.hasPreview && item.picture && status === Image.Ready
-        source: item.hasPreview && item.picture ? item.files.preview(item.fileId) : ""
+        visible: item.kind === "" && item.hasPreview && item.picture && status === Image.Ready
+        source: item.kind === "" && item.hasPreview && item.picture ? item.files.preview(item.fileId) : ""
         sourceSize.width: 520
         sourceSize.height: 520
         fillMode: Image.PreserveAspectFit
@@ -72,12 +91,162 @@ ColumnLayout {
         }
     }
 
+    // --- Голосовое: кнопка, волна, длительность --------------------------------
     RowLayout {
         Layout.fillWidth: true
+        visible: item.kind === "voice"
+        spacing: 8
+
+        RoundButton {
+            enabled: item.complete
+            focusPolicy: Qt.NoFocus
+            text: item.mine && item.playing ? "⏸" : "▶"
+            font.pixelSize: 16
+            ToolTip.visible: hovered
+            ToolTip.text: item.mine && item.playing ? qsTr("Пауза") : qsTr("Слушать")
+            onClicked: item.playRequested(item.fileId, item.name)
+        }
+        ColumnLayout {
+            Layout.fillWidth: true
+            spacing: 2
+
+            // Волну нарисовал отправитель белым по прозрачному: красим
+            // в цвет текста, сыгранную часть — в цвет темы.
+            Item {
+                Layout.fillWidth: true
+                Layout.preferredWidth: 200
+                Layout.preferredHeight: 36
+
+                Image {
+                    id: wave
+
+                    anchors.fill: parent
+                    visible: false
+                    source: item.kind === "voice" && item.hasPreview ? item.files.preview(item.fileId) : ""
+                    sourceSize.width: 480
+                    sourceSize.height: 96
+                    fillMode: Image.Stretch
+                    asynchronous: true
+                }
+                MultiEffect {
+                    anchors.fill: parent
+                    visible: wave.status === Image.Ready
+                    source: wave
+                    colorization: 1
+                    colorizationColor: Material.foreground
+                    opacity: 0.45
+                }
+                Item {
+                    width: parent.width * (item.mine ? item.playPosition : 0)
+                    height: parent.height
+                    clip: true
+
+                    MultiEffect {
+                        width: wave.width
+                        height: wave.height
+                        visible: wave.status === Image.Ready
+                        source: wave
+                        colorization: 1
+                        colorizationColor: Material.accent
+                    }
+                }
+                // Без волны — просто полоса хода.
+                ProgressBar {
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: parent.width
+                    visible: wave.status !== Image.Ready
+                    value: item.mine ? item.playPosition : 0
+                }
+            }
+            Label {
+                text: qsTr("Голосовое") + " · " + item.clock(item.durationMs)
+                opacity: 0.7
+                font.pixelSize: 12
+            }
+        }
+    }
+
+    // --- Видеосообщение: круглая обложка -----------------------------------------
+    Item {
+        Layout.preferredWidth: 200
+        Layout.preferredHeight: 200
+        visible: item.kind === "video"
+
+        Rectangle {
+            anchors.fill: parent
+            radius: width / 2
+            color: Qt.alpha(Material.foreground, 0.15)
+        }
+        Image {
+            id: cover
+
+            anchors.fill: parent
+            visible: false
+            source: item.kind === "video" && item.hasPreview ? item.files.preview(item.fileId) : ""
+            sourceSize.width: 400
+            sourceSize.height: 400
+            fillMode: Image.PreserveAspectCrop
+            asynchronous: true
+            layer.enabled: status === Image.Ready
+        }
+        Item {
+            id: circle
+
+            anchors.fill: parent
+            visible: false
+            layer.enabled: cover.status === Image.Ready
+
+            Rectangle {
+                anchors.fill: parent
+                radius: width / 2
+            }
+        }
+        MultiEffect {
+            anchors.fill: parent
+            visible: cover.status === Image.Ready
+            source: cover
+            maskEnabled: true
+            maskSource: circle
+        }
+        Rectangle {
+            anchors.centerIn: parent
+            width: 56
+            height: 56
+            radius: 28
+            color: "#99000000"
+            opacity: item.complete ? 1 : 0.4
+
+            Label {
+                anchors.centerIn: parent
+                text: "▶"
+                color: "white"
+                font.pixelSize: 24
+            }
+        }
+        Label {
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 10
+            padding: 3
+            text: item.clock(item.durationMs)
+            color: "white"
+            font.pixelSize: 12
+            background: Rectangle { radius: 8; color: "#99000000" }
+        }
+        TapHandler {
+            enabled: item.complete
+            onTapped: item.playRequested(item.fileId, item.name)
+        }
+    }
+
+    RowLayout {
+        Layout.fillWidth: true
+        // У записи вместо имени файла — её вид: сырое имя нигде не показываем.
+        visible: item.kind !== "voice"
         spacing: 8
 
         Label {
-            text: item.picture ? "🖼" : "📎"
+            text: item.kind === "video" ? "🎬" : item.picture ? "🖼" : "📎"
             font.pixelSize: 18
         }
         ColumnLayout {
@@ -86,7 +255,7 @@ ColumnLayout {
 
             Label {
                 Layout.fillWidth: true
-                text: item.name
+                text: item.kind === "video" ? qsTr("Видеосообщение") : item.name
                 textFormat: Text.PlainText
                 font.pixelSize: 14
                 elide: Text.ElideMiddle
@@ -159,7 +328,8 @@ ColumnLayout {
             onClicked: item.refused(item.files.pause(item.fileId))
         }
         Act {
-            visible: item.complete
+            // Запись проигрывается своей кнопкой.
+            visible: item.complete && item.kind === ""
             text: qsTr("Открыть")
             onClicked: item.openRequested(item.fileId, item.name)
         }

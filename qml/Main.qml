@@ -134,6 +134,16 @@ ApplicationWindow {
         : Session.selectedId !== "" ? "unlock"
         : "accounts"
 
+    // Плеер и запись голоса уходят раньше окна: звуковой сервер, брошенный
+    // на полуслове при выходе, роняет приложение уже после закрытия.
+    Connections {
+        target: Qt.application
+        function onAboutToQuit() {
+            chatPage.releaseMedia()
+        }
+    }
+    onClosing: chatPage.releaseMedia()
+
     AccountListModel {
         id: accounts
         onModelReset: root.accountCount = rowCount(index(-1, -1))
@@ -169,6 +179,7 @@ ApplicationWindow {
     ContactListModel { id: contacts }
     Transports { id: transports }
     Files { id: files }
+    Voice { id: voice }
     Mesh { id: mesh }
     Nostr { id: nostr }
     ContactCard { id: contactCard }
@@ -341,6 +352,7 @@ ApplicationWindow {
                 writable: root.openChat.joined
                 ctrlEnter: root.ctrlEnter
                 files: files
+                voice: voice
                 showBack: !root.wide
                 onBack: root.back()
                 onTitleClicked: root.openChat.group

@@ -26,10 +26,12 @@ fn main() {
                 "qml/QrCode.qml",
                 "qml/Attachment.qml",
                 "qml/MediaViewer.qml",
+                "qml/Player.qml",
+                "qml/VideoViewer.qml",
             ]),
     )
     .qt_module("Quick")
     .qt_module("QuickControls2")
-    .files(["src/models.rs", "src/session.rs", "src/cards.rs", "src/transports.rs", "src/mesh.rs", "src/files.rs"])
+    .files(["src/models.rs", "src/session.rs", "src/cards.rs", "src/transports.rs", "src/mesh.rs", "src/files.rs", "src/voice.rs"])
     .build();
 }
