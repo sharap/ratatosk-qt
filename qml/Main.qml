@@ -12,7 +12,29 @@ ApplicationWindow {
     title: "Ratatosk"
 
     Material.theme: Material.System
-    Material.accent: Material.Teal
+    Material.accent: themeColor
+
+    // Цвет темы: выбор человека из настроек, а без него — бирюзовый.
+    readonly property var themeColors: [
+        { name: "", color: Material.color(Material.Teal) },
+        { name: "red", color: Material.color(Material.Red) },
+        { name: "pink", color: Material.color(Material.Pink) },
+        { name: "purple", color: Material.color(Material.DeepPurple) },
+        { name: "indigo", color: Material.color(Material.Indigo) },
+        { name: "blue", color: Material.color(Material.Blue) },
+        { name: "cyan", color: Material.color(Material.Cyan) },
+        { name: "green", color: Material.color(Material.Green) },
+        { name: "orange", color: Material.color(Material.DeepOrange) },
+        { name: "brown", color: Material.color(Material.Brown) },
+        { name: "grey", color: Material.color(Material.BlueGrey) }
+    ]
+    readonly property color themeColor: {
+        // Счётчик читается явно: по нему привязка узнаёт о новой записи.
+        const chosen = Session.prefsRev < 0 ? "" : Session.pref("theme_color", "")
+        const found = themeColors.find(entry => entry.name === chosen)
+        return found !== undefined ? found.color : themeColors[0].color
+    }
+    readonly property bool ctrlEnter: Session.prefsRev >= 0 && Session.pref("send_ctrl_enter", "0") === "1"
 
     // Широкое окно показывает список и открытое рядом, узкое — что-то одно.
     readonly property bool wide: width >= 720
@@ -77,6 +99,10 @@ ApplicationWindow {
     function openProfile() {
         show([{ kind: "profile" }])
     }
+    // Настройки и профиль заменяют правую часть, список слева не трогают.
+    function openSettings() {
+        show([{ kind: "settings" }])
+    }
     function back() {
         show(stack.slice(0, -1))
     }
@@ -121,6 +147,7 @@ ApplicationWindow {
             root.show([])
             chats.refresh()
             contacts.refresh()
+            transports.refresh()
             if (Session.ready)
                 root.rehearse()
         }
@@ -137,6 +164,7 @@ ApplicationWindow {
         onModelReset: root.refreshOpenChat()
     }
     ContactListModel { id: contacts }
+    Transports { id: transports }
     ContactCard { id: contactCard }
     GroupCard { id: groupCard }
     // Непрочитанное не копится в чате, который человек сейчас видит.
@@ -250,6 +278,7 @@ ApplicationWindow {
                 currentChatId: root.chatOpen ? messages.chatId : ""
                 onChatPicked: chatId => root.openChatPane(chatId)
                 onProfileRequested: root.openProfile()
+                onSettingsRequested: root.openSettings()
                 onAddContactRequested: addContact.open()
                 onCreateGroupRequested: createGroup.open()
             }
@@ -304,6 +333,7 @@ ApplicationWindow {
                 avatar: root.openChat.avatar
                 group: root.openChat.group
                 writable: root.openChat.joined
+                ctrlEnter: root.ctrlEnter
                 showBack: !root.wide
                 onBack: root.back()
                 onTitleClicked: root.openChat.group
@@ -336,6 +366,15 @@ ApplicationWindow {
                 anchors.fill: parent
                 visible: root.topKind === "profile"
 
+                showBack: !root.wide
+                onBack: root.back()
+            }
+            SettingsPage {
+                anchors.fill: parent
+                visible: root.topKind === "settings"
+
+                transports: transports
+                themeColors: root.themeColors
                 showBack: !root.wide
                 onBack: root.back()
             }

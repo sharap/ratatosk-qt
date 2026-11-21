@@ -9,6 +9,7 @@ mod osk;
 mod prefs;
 mod seed;
 mod session;
+mod transports;
 
 use std::time::Instant;
 

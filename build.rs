@@ -19,10 +19,12 @@ fn main() {
                 "qml/ContactPage.qml",
                 "qml/GroupPage.qml",
                 "qml/ProfilePage.qml",
+                "qml/SettingsPage.qml",
+                "qml/MailDialog.qml",
             ]),
     )
     .qt_module("Quick")
     .qt_module("QuickControls2")
-    .files(["src/models.rs", "src/session.rs", "src/cards.rs"])
+    .files(["src/models.rs", "src/session.rs", "src/cards.rs", "src/transports.rs"])
     .build();
 }

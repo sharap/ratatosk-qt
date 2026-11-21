@@ -15,6 +15,8 @@ Page {
     property bool group: false
     // Можно ли писать: вышедшему из группы переписка остаётся для чтения.
     property bool writable: true
+    // Отправка по Ctrl+Enter: Enter тогда переносит строку.
+    property bool ctrlEnter: false
     signal back()
     signal titleClicked()
     signal chatRequested(string chatId)
@@ -891,18 +893,24 @@ Page {
                     id: input
 
                     Layout.fillWidth: true
-                    placeholderText: qsTr("Сообщение")
+                    placeholderText: page.ctrlEnter
+                        ? qsTr("Сообщение (Ctrl+Enter — отправить)")
+                        : qsTr("Сообщение")
                     wrapMode: TextEdit.Wrap
                     selectByMouse: true
                     persistentSelection: true
 
                     TextTools { edit: input }
 
-                    // Enter отправляет, Shift+Enter переносит строку,
+                    // Enter отправляет, Shift+Enter переносит строку (или
+                    // наоборот — Ctrl+Enter, если так выбрано в настройках);
                     // Esc бросает ответ или правку.
                     Keys.onPressed: event => {
                         const enter = event.key === Qt.Key_Return || event.key === Qt.Key_Enter
-                        if (enter && !(event.modifiers & Qt.ShiftModifier)) {
+                        const sends = page.ctrlEnter
+                            ? (event.modifiers & Qt.ControlModifier)
+                            : !(event.modifiers & Qt.ShiftModifier)
+                        if (enter && sends) {
                             event.accepted = true
                             page.submit()
                         } else if (event.key === Qt.Key_Escape && (page.replyId !== "" || page.editId !== "")) {

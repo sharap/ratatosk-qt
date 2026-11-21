@@ -89,7 +89,14 @@ pub fn open(id: &[u8], pin: Option<String>, display_name: String) -> Result<(), 
         .open_account(id.to_vec(), pin, None, display_name)
         .map_err(|e| e.to_string())?;
     client.set_observer(Arc::new(Hub));
-    enable_lan(&client)?;
+    // Локальная сеть у ядра выключена, а здесь включается при первом
+    // открытии аккаунта: без единой ступени контакт не дозовётся и чат
+    // не заведётся. Дальше действует то, что человек выбрал в настройках.
+    let lan_decided = format!("lan_decided.{}", to_hex(id));
+    if crate::prefs::get(&lan_decided).is_none() {
+        enable_lan(&client)?;
+        crate::prefs::set(&lan_decided, Some("1"));
+    }
     client.network_changed().map_err(|e| e.to_string())?;
     registry.set_foreground(Some(id.to_vec())).map_err(|e| e.to_string())?;
     *CORE.lock().unwrap() = Some(Arc::new(Core { client }));
@@ -117,10 +124,7 @@ pub fn find_hidden(pin: String) -> Result<Option<Vec<u8>>, String> {
     registry()?.find_hidden(pin).map_err(|e| e.to_string())
 }
 
-/// Включает локальную сеть. У ядра она по умолчанию выключена, а других
-/// ступеней здесь пока нет: без неё контакт не дозовётся и чат не заведётся.
-/// Уйдёт, когда появится экран транспортов; до тех пор предупреждение ядра
-/// (`lan_warning`) показано под списком чатов.
+/// Включает локальную сеть.
 pub fn enable_lan(client: &RatatoskClient) -> Result<(), String> {
     client.set_transport_enabled(FfiTransport::Lan, true).map_err(|e| e.to_string())
 }

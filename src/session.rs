@@ -50,6 +50,9 @@ pub mod qobject {
         #[qproperty(i32, max_group_title, cxx_name = "maxGroupTitle")]
         // Предупреждение ядра о локальной сети: она пока включена всегда.
         #[qproperty(QString, lan_notice, cxx_name = "lanNotice")]
+        // Растёт при каждой записи настройки: привязки в окне, которые
+        // читают `pref`, по нему пересчитываются.
+        #[qproperty(i32, prefs_rev, cxx_name = "prefsRev")]
         // Снимок окна в файл и выход — чтобы проверить вёрстку без экрана
         // (`RATATOSK_QT_SHOT`, ширина — `RATATOSK_QT_WIDTH`). С `RATATOSK_QT_SAY`
         // перед снимком уходит сообщение: на снимке оно есть, только если
@@ -107,6 +110,14 @@ pub mod qobject {
         /// Стирает аккаунт. Пустая строка — получилось, иначе текст отказа.
         #[qinvokable]
         fn wipe(self: Pin<&mut Session>, id: &QString) -> QString;
+
+        /// Настройка приложения по ключу; `fallback` — если её не задавали.
+        #[qinvokable]
+        fn pref(self: &Session, key: &QString, fallback: &QString) -> QString;
+
+        #[qinvokable]
+        #[cxx_name = "setPref"]
+        fn set_pref(self: Pin<&mut Session>, key: &QString, value: &QString);
 
         /// Меняет имя, под которым меня видят. Другим оно станет видно
         /// после следующего открытия аккаунта.
@@ -193,6 +204,7 @@ pub struct SessionRust {
     group_join_notice: QString,
     max_group_title: i32,
     lan_notice: QString,
+    prefs_rev: i32,
     shot_path: QString,
     shot_say: QString,
     shot_width: i32,
@@ -228,6 +240,7 @@ impl Default for SessionRust {
             group_join_notice: QString::from(&ratatosk_ffi::group_join_notice()),
             max_group_title: ratatosk_ffi::max_group_title_chars() as i32,
             lan_notice: QString::from(&ratatosk_ffi::lan_warning()),
+            prefs_rev: 0,
             shot_path: QString::from(&env("RATATOSK_QT_SHOT")),
             shot_say: QString::from(&env("RATATOSK_QT_SAY")),
             shot_width: env("RATATOSK_QT_WIDTH").parse().unwrap_or(0),
@@ -432,6 +445,16 @@ impl qobject::Session {
         }
         self.accounts_changed();
         QString::default()
+    }
+
+    pub fn pref(&self, key: &QString, fallback: &QString) -> QString {
+        prefs::get(&key.to_string()).map_or_else(|| fallback.clone(), |value| QString::from(&value))
+    }
+
+    pub fn set_pref(mut self: Pin<&mut Self>, key: &QString, value: &QString) {
+        prefs::set(&key.to_string(), Some(&value.to_string()));
+        let rev = self.prefs_rev.wrapping_add(1);
+        self.as_mut().set_prefs_rev(rev);
     }
 
     fn reload_avatar(self: Pin<&mut Self>) {

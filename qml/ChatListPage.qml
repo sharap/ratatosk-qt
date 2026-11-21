@@ -10,6 +10,7 @@ Page {
     property string currentChatId: ""
     signal chatPicked(string chatId)
     signal profileRequested()
+    signal settingsRequested()
     signal addContactRequested()
     signal createGroupRequested()
 
@@ -38,7 +39,7 @@ Page {
                 }
             }
             ToolButton {
-                text: "+"
+                text: "⋮"
                 font.pixelSize: 22
                 onClicked: addMenu.open()
 
@@ -53,6 +54,11 @@ Page {
                     MenuItem {
                         text: qsTr("Создать группу")
                         onTriggered: page.createGroupRequested()
+                    }
+                    MenuSeparator {}
+                    MenuItem {
+                        text: qsTr("Настройки")
+                        onTriggered: page.settingsRequested()
                     }
                 }
             }
@@ -149,15 +155,8 @@ Page {
             opacity: 0.7
             text: Session.error !== ""
                 ? Session.error
-                : "Чатов пока нет. Добавьте контакт по ссылке — кнопка «+»."
+                : qsTr("Чатов пока нет. Добавьте контакт по ссылке — меню «⋮».")
         }
     }
 
-    footer: Label {
-        padding: 12
-        text: "Локальная сеть включена. " + Session.lanNotice
-        wrapMode: Text.Wrap
-        opacity: 0.6
-        font.pixelSize: 11
-    }
 }
