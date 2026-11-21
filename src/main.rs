@@ -6,6 +6,8 @@ mod avatars;
 mod backup;
 mod cards;
 mod channels;
+mod companion;
+mod data;
 mod files;
 mod markup;
 mod mesh;

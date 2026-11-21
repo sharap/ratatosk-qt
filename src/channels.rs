@@ -321,7 +321,7 @@ impl qobject::ChannelCard {
         };
         let client = &core.client;
         let chat = group.chat_id.clone();
-        let avatar = if group.avatar_ms > 0 { avatars::of_group(client, &chat) } else { String::new() };
+        let avatar = if group.avatar_ms > 0 { avatars::of_group(&chat) } else { String::new() };
         self.as_mut().set_title(QString::from(&group.title));
         self.as_mut().set_avatar(QString::from(&avatar));
         self.as_mut().set_kind(QString::from(match channel.open {

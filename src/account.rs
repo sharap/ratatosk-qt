@@ -17,6 +17,9 @@ pub struct Core {
 
 static REGISTRY: Mutex<Option<Result<Arc<AccountRegistry>, String>>> = Mutex::new(None);
 static CORE: Mutex<Option<Arc<Core>>> = Mutex::new(None);
+/// Открытый второй экран телефона. Одновременно с [`CORE`] не бывает:
+/// открыт либо полный клиент, либо он.
+static COMPANION: Mutex<Option<Arc<crate::companion::Companion>>> = Mutex::new(None);
 
 /// Подписчик возвращает `false`, когда слушать больше некому, — и его
 /// убирают.
@@ -28,10 +31,7 @@ struct Hub;
 impl EventObserver for Hub {
     // Зовётся с потока ядра. Подписчики сами переходят на поток Qt.
     fn on_event(&self, event: FfiEvent) {
-        crate::avatars::on_event(&event);
-        if let Ok(mut subscribers) = SUBSCRIBERS.lock() {
-            subscribers.retain(|subscriber| subscriber(&event));
-        }
+        dispatch(&event);
     }
 }
 
@@ -117,6 +117,9 @@ pub fn open(
 pub fn close() {
     crate::avatars::clear();
     crate::files::forget_all();
+    // Второй экран уходит так же: телефон перестаёт слышать этот компьютер,
+    // когда отпущена последняя ссылка.
+    COMPANION.lock().unwrap().take();
     if let Some(core) = CORE.lock().unwrap().take() {
         if let Ok(registry) = registry() {
             let _ = registry.set_foreground(None);
@@ -144,6 +147,24 @@ pub fn enable_lan(client: &RatatoskClient) -> Result<(), String> {
 pub fn shutdown() {
     SUBSCRIBERS.lock().unwrap().clear();
     close();
+}
+
+pub fn companion() -> Option<Arc<crate::companion::Companion>> {
+    COMPANION.lock().ok()?.clone()
+}
+
+/// Делает второй экран открытым аккаунтом.
+pub fn adopt_companion(companion: Arc<crate::companion::Companion>) {
+    *COMPANION.lock().unwrap() = Some(companion);
+}
+
+/// Раздаёт событие подписчикам — тем же путём, каким его раздаёт ядро
+/// полного клиента. Нужен второму экрану: его события переводятся в эти.
+pub fn dispatch(event: &FfiEvent) {
+    crate::avatars::on_event(event);
+    if let Ok(mut subscribers) = SUBSCRIBERS.lock() {
+        subscribers.retain(|subscriber| subscriber(event));
+    }
 }
 
 pub fn core() -> Option<Arc<Core>> {

@@ -114,7 +114,7 @@ use cxx_qt::Threading;
 use cxx_qt_lib::QString;
 use ratatosk_ffi::FfiEvent;
 
-use crate::{account, avatars};
+use crate::{account, avatars, data};
 
 fn verdict<E: std::fmt::Display>(result: Result<(), E>) -> QString {
     match result {
@@ -165,13 +165,9 @@ impl qobject::ContactCard {
 
     fn reload(mut self: Pin<&mut Self>) {
         let chat = account::from_hex(&self.chat_id.to_string()).filter(|chat| !chat.is_empty());
-        let found = account::core().zip(chat).and_then(|(core, chat)| {
-            let contact = core.client.contacts().ok()?.into_iter().find(|contact| contact.chat_id == chat)?;
-            let avatar = if contact.has_avatar {
-                avatars::of_contact(&core.client, &contact.peer_ik)
-            } else {
-                String::new()
-            };
+        let found = chat.and_then(|chat| {
+            let contact = data::contacts().into_iter().find(|contact| contact.chat_id == chat)?;
+            let avatar = if contact.has_avatar { avatars::of_contact(&contact.peer_ik) } else { String::new() };
             Some((contact, avatar))
         });
         let Some((contact, avatar)) = found else {
@@ -189,11 +185,19 @@ impl qobject::ContactCard {
         self.set_known(true);
     }
 
-    fn target(&self) -> Option<(Arc<account::Core>, Vec<u8>, Vec<u8>)> {
-        let core = account::core()?;
+    /// Ключ и чат показанного контакта.
+    fn shown(&self) -> Option<(Vec<u8>, Vec<u8>)> {
         let peer_ik = account::from_hex(&self.peer_ik.to_string()).filter(|ik| !ik.is_empty())?;
         let chat = account::from_hex(&self.chat_id.to_string()).filter(|chat| !chat.is_empty())?;
-        self.known.then_some((core, peer_ik, chat))
+        self.known.then_some((peer_ik, chat))
+    }
+
+    /// То же вместе с ядром полного клиента: своё имя для контакта, сверка
+    /// и удаление есть только у него — у второго экрана ключей нет.
+    fn target(&self) -> Option<(Arc<account::Core>, Vec<u8>, Vec<u8>)> {
+        let core = account::core()?;
+        let (peer_ik, chat) = self.shown()?;
+        Some((core, peer_ik, chat))
     }
 
     pub fn rename(self: Pin<&mut Self>, local_name: &QString) -> QString {
@@ -221,16 +225,16 @@ impl qobject::ContactCard {
     }
 
     pub fn clear_chat(self: Pin<&mut Self>) -> QString {
-        let Some((core, _, chat)) = self.target() else { return closed() };
-        verdict(core.client.clear_chat(chat))
+        let Some((_, chat)) = self.shown() else { return closed() };
+        verdict(data::clear_chat(chat))
     }
 
     pub fn share(self: Pin<&mut Self>, to_chat: &QString) -> QString {
-        let Some((core, peer_ik, _)) = self.target() else { return closed() };
+        let Some((peer_ik, _)) = self.shown() else { return closed() };
         let Some(to_chat) = account::from_hex(&to_chat.to_string()).filter(|chat| !chat.is_empty()) else {
             return QString::from("чат не выбран");
         };
-        verdict(core.client.share_contact(to_chat, peer_ik))
+        verdict(data::share_contact(to_chat, peer_ik))
     }
 }
 
@@ -265,13 +269,11 @@ impl qobject::GroupCard {
 
     fn reload(mut self: Pin<&mut Self>) {
         let chat = account::from_hex(&self.chat_id.to_string()).filter(|chat| !chat.is_empty());
-        let found = account::core().zip(chat).and_then(|(core, chat)| {
-            let group = core.client.groups().ok()?.into_iter().find(|group| group.chat_id == chat)?;
-            let avatar = if group.avatar_ms > 0 {
-                avatars::of_group(&core.client, &group.chat_id)
-            } else {
-                String::new()
-            };
+        let found = chat.and_then(|chat| {
+            // У второго экрана состав приезжает отдельным запросом.
+            data::want_members(&chat);
+            let group = data::groups().into_iter().find(|group| group.chat_id == chat)?;
+            let avatar = if group.avatar_ms > 0 { avatars::of_group(&group.chat_id) } else { String::new() };
             Some((group, avatar))
         });
         let Some((group, avatar)) = found else {
@@ -296,10 +298,9 @@ impl qobject::GroupCard {
         self.set_known(true);
     }
 
-    fn target(&self) -> Option<(Arc<account::Core>, Vec<u8>)> {
-        let core = account::core()?;
+    fn target(&self) -> Option<Vec<u8>> {
         let chat = account::from_hex(&self.chat_id.to_string()).filter(|chat| !chat.is_empty())?;
-        self.known.then_some((core, chat))
+        (self.known && data::open().is_some()).then_some(chat)
     }
 
     fn ik(peer_ik: &QString) -> Option<Vec<u8>> {
@@ -307,32 +308,32 @@ impl qobject::GroupCard {
     }
 
     pub fn rename(self: Pin<&mut Self>, title: &QString) -> QString {
-        let Some((core, chat)) = self.target() else { return closed() };
-        verdict(core.client.rename_group(chat, title.to_string().trim().to_owned()))
+        let Some(chat) = self.target() else { return closed() };
+        verdict(data::rename_group(chat, title.to_string().trim().to_owned()))
     }
 
     pub fn invite(self: Pin<&mut Self>, peer_ik: &QString) -> QString {
-        let (Some((core, chat)), Some(peer_ik)) = (self.target(), Self::ik(peer_ik)) else { return closed() };
-        verdict(core.client.invite_to_group(chat, peer_ik))
+        let (Some(chat), Some(peer_ik)) = (self.target(), Self::ik(peer_ik)) else { return closed() };
+        verdict(data::invite_to_group(chat, peer_ik))
     }
 
     pub fn evict(self: Pin<&mut Self>, peer_ik: &QString) -> QString {
-        let (Some((core, chat)), Some(peer_ik)) = (self.target(), Self::ik(peer_ik)) else { return closed() };
-        verdict(core.client.evict_from_group(chat, peer_ik))
+        let (Some(chat), Some(peer_ik)) = (self.target(), Self::ik(peer_ik)) else { return closed() };
+        verdict(data::evict_from_group(chat, peer_ik))
     }
 
     pub fn leave(self: Pin<&mut Self>) -> QString {
-        let Some((core, chat)) = self.target() else { return closed() };
-        verdict(core.client.leave_group(chat))
+        let Some(chat) = self.target() else { return closed() };
+        verdict(data::leave_group(chat))
     }
 
     pub fn clear_chat(self: Pin<&mut Self>) -> QString {
-        let Some((core, chat)) = self.target() else { return closed() };
-        verdict(core.client.clear_chat(chat))
+        let Some(chat) = self.target() else { return closed() };
+        verdict(data::clear_chat(chat))
     }
 
     pub fn set_avatar_file(self: Pin<&mut Self>, path: &QString) -> QString {
-        let Some((core, chat)) = self.target() else { return closed() };
+        let Some(chat) = self.target() else { return closed() };
         let path = path.to_string();
         let bytes = if path.is_empty() {
             None
@@ -342,7 +343,7 @@ impl qobject::GroupCard {
                 Err(refusal) => return QString::from(&refusal),
             }
         };
-        let done = verdict(core.client.set_group_avatar(chat.clone(), bytes));
+        let done = verdict(data::set_group_avatar(chat.clone(), bytes));
         avatars::forget_group(&chat);
         self.reload();
         done

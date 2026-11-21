@@ -190,7 +190,7 @@ use cxx_qt_lib::QString;
 
 use ratatosk_ffi::FfiEvent;
 
-use crate::{account, avatars, prefs, secrets};
+use crate::{account, avatars, data, prefs, secrets};
 
 /// Имя скрытого аккаунта на экране: своего у него нет — он вне реестра.
 const HIDDEN_LABEL: &str = "Скрытый аккаунт";
@@ -528,7 +528,7 @@ impl qobject::Session {
     }
 
     fn reload_avatar(self: Pin<&mut Self>) {
-        let avatar = account::core().map(|core| avatars::mine(&core.client)).unwrap_or_default();
+        let avatar = if data::open().is_some() { avatars::mine() } else { String::new() };
         self.set_avatar(QString::from(&avatar));
     }
 
@@ -544,7 +544,6 @@ impl qobject::Session {
     }
 
     pub fn set_avatar_file(mut self: Pin<&mut Self>, path: &QString) -> QString {
-        let Some(core) = account::core() else { return QString::from("аккаунт не открыт") };
         let path = path.to_string();
         let bytes = if path.is_empty() {
             None
@@ -554,8 +553,8 @@ impl qobject::Session {
                 Err(refusal) => return QString::from(&refusal),
             }
         };
-        if let Err(error) = core.client.set_avatar(bytes) {
-            return QString::from(&error.to_string());
+        if let Err(error) = data::set_my_avatar(bytes) {
+            return QString::from(&error);
         }
         avatars::forget_mine();
         self.as_mut().reload_avatar();
@@ -578,20 +577,19 @@ impl qobject::Session {
     }
 
     pub fn create_group(&self, title: &QString) -> QString {
-        let Some(core) = account::core() else { return QString::from("аккаунт не открыт") };
-        match core.client.create_group(title.to_string().trim().to_owned()) {
+        match data::create_group(title.to_string().trim().to_owned()) {
             Ok(()) => QString::default(),
-            Err(error) => QString::from(&error.to_string()),
+            Err(error) => QString::from(&error),
         }
     }
 
     pub fn add_shared_contact(&self, msg_id: &QString) -> QString {
-        let (Some(core), Some(msg_id)) = (account::core(), account::from_hex(&msg_id.to_string())) else {
+        let Some(msg_id) = account::from_hex(&msg_id.to_string()) else {
             return QString::from("аккаунт не открыт");
         };
-        match core.client.add_shared_contact(msg_id) {
+        match data::add_shared_contact(msg_id) {
             Ok(()) => QString::default(),
-            Err(error) => QString::from(&error.to_string()),
+            Err(error) => QString::from(&error),
         }
     }
 

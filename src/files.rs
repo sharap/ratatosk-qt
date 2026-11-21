@@ -120,9 +120,11 @@ use std::sync::Mutex;
 
 use cxx_qt::Threading;
 use cxx_qt_lib::QString;
-use ratatosk_ffi::{FfiEvent, FfiOutgoingFile, RatatoskClient};
+use ratatosk_ffi::companion::FfiCompanionEvent;
+use ratatosk_ffi::{FfiEvent, RatatoskClient};
 
-use crate::{account, avatars, prefs};
+use crate::companion::Companion;
+use crate::{account, avatars, data, prefs};
 
 pub struct FilesRust {
     auto_accept: f64,
@@ -349,8 +351,119 @@ fn write_file(
     written
 }
 
+/// Что сейчас забирается с телефона. Ядро второго экрана берёт по одному
+/// вложению за раз: второй запрос до конца первого вернётся отказом.
+#[derive(Default)]
+struct Fetch {
+    file_id: Option<Vec<u8>>,
+    outcome: Option<Result<(), String>>,
+}
+
+static FETCH: Mutex<Fetch> = Mutex::new(Fetch { file_id: None, outcome: None });
+
+/// Забирает вложение с телефона: ядро пишет файл само (с `.part` до конца
+/// приёма) и сообщает о конце событием.
+///
+/// Верим не только событию: файл под настоящим именем и нужного размера
+/// означает, что ядро уже закончило. Без этой проверки пропавшее событие
+/// вешало бы ожидание навсегда — вложение доезжало бы и не открывалось.
+fn fetch_from_phone(
+    companion: &Companion,
+    file_id: &[u8],
+    destination: &Path,
+    mut progress: impl FnMut(f64),
+) -> Result<(), String> {
+    let attachment = companion.attachment(file_id).ok_or("вложение не найдено в переписке")?;
+    {
+        let mut fetch = FETCH.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if fetch.file_id.as_deref().is_some_and(|busy| busy != file_id) {
+            return Err("Уже забираем другое вложение — дождитесь конца".to_owned());
+        }
+        *fetch = Fetch { file_id: Some(file_id.to_vec()), outcome: None };
+    }
+    let release = || *FETCH.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Fetch::default();
+
+    if let Some(dir) = destination.parent() {
+        if let Err(error) = std::fs::create_dir_all(dir) {
+            release();
+            return Err(error.to_string());
+        }
+    }
+    let path = destination.to_string_lossy().into_owned();
+    if let Err(error) =
+        companion.handle.save_file(file_id.to_vec(), attachment.chunk_total, attachment.chunk_bytes, path)
+    {
+        release();
+        return Err(error.to_string());
+    }
+    let mut part = destination.as_os_str().to_owned();
+    part.push(".part");
+    let part = PathBuf::from(part);
+    let size = |path: &Path| std::fs::metadata(path).map(|meta| meta.len()).ok();
+    let done = loop {
+        let outcome = FETCH.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).outcome.take();
+        if let Some(outcome) = outcome {
+            break outcome;
+        }
+        if attachment.size_bytes > 0 && size(destination) == Some(attachment.size_bytes) {
+            break Ok(());
+        }
+        // Аккаунт закрыли, пока файл ехал.
+        if account::companion().is_none() {
+            break Err("аккаунт закрыт".to_owned());
+        }
+        // О ходе ядро не сообщает: смотрим, сколько уже легло на диск.
+        if let (Some(written), true) = (size(&part), attachment.size_bytes > 0) {
+            progress((written as f64 / attachment.size_bytes as f64).clamp(0.0, 0.99));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    };
+    release();
+    if done.is_ok() {
+        progress(1.0);
+    }
+    done
+}
+
 impl cxx_qt::Initialize for qobject::Files {
     fn initialize(self: Pin<&mut Self>) {
+        // Второй экран: как идёт выкладывание файла с телефона.
+        let stalls = self.qt_thread();
+        crate::companion::subscribe(move |event| {
+            let mut fetch = FETCH.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let Some(current) = fetch.file_id.clone() else { return true };
+            let stalled = |reason: &str| {
+                let (file_id, reason) = (QString::from(&account::to_hex(&current)), QString::from(reason));
+                stalls.queue(move |files| files.stalled(file_id, reason)).is_ok()
+            };
+            match event {
+                FfiCompanionEvent::FileSaved { file_id, .. } if *file_id == current => {
+                    fetch.outcome = Some(Ok(()));
+                    true
+                }
+                FfiCompanionEvent::FileGone { file_id } if *file_id == current => {
+                    fetch.outcome = Some(Err("Файл больше недоступен".to_owned()));
+                    true
+                }
+                // Ядро отказалось словами — выкладывания уже не будет. Без
+                // этого ожидание висело бы вечно.
+                FfiCompanionEvent::Refused { reason } => {
+                    fetch.outcome = Some(Err(reason.clone()));
+                    true
+                }
+                FfiCompanionEvent::Unlinked | FfiCompanionEvent::Revoked => {
+                    fetch.outcome = Some(Err("Телефон не на связи".to_owned()));
+                    true
+                }
+                // Приём не сорвался, а ждёт: записанное лежит в файле
+                // с припиской `.part` и допишется с того же места.
+                FfiCompanionEvent::FetchPaused => {
+                    stalled("Ждём связи с телефоном — приём продолжится с того же места")
+                }
+                FfiCompanionEvent::FetchResumed { .. } => stalled(""),
+                _ => true,
+            }
+        });
         let qt_thread = self.qt_thread();
         account::subscribe(move |event| match event {
             FfiEvent::FileProgress { file_id, received, total } => {
@@ -390,7 +503,7 @@ impl qobject::Files {
     }
 
     pub fn send(&self, chat_id: &QString, paths: &QString, previews: &QString, text: &QString) -> QString {
-        let (Some(core), Some(chat)) = (account::core(), id(chat_id)) else { return closed() };
+        let Some(chat) = id(chat_id) else { return closed() };
         let previews = previews.to_string();
         let mut previews = previews.split('\n');
         let mut files = Vec::new();
@@ -402,50 +515,58 @@ impl qobject::Files {
                 .and_then(|preview| avatars::take_file(preview, ratatosk_ffi::max_preview_bytes() as usize).ok());
             let path = local_path(path);
             let Some(path) = path.to_str() else { return QString::from("путь к файлу не в UTF-8") };
-            files.push(FfiOutgoingFile { path: path.to_owned(), preview });
+            files.push((path.to_owned(), preview));
         }
         if files.is_empty() {
             return QString::from("нечего отправлять");
         }
-        verdict(core.client.send_files(chat, files, text.to_string()))
+        verdict(data::send_files(chat, files, text.to_string()))
     }
 
     pub fn accept(&self, file_id: &QString) -> QString {
-        match (account::core(), id(file_id)) {
-            (Some(core), Some(file_id)) => verdict(core.client.accept_file(file_id)),
-            _ => closed(),
+        match id(file_id) {
+            Some(file_id) => verdict(data::accept_file(file_id)),
+            None => closed(),
         }
     }
 
     pub fn decline(&self, file_id: &QString) -> QString {
-        match (account::core(), id(file_id)) {
-            (Some(core), Some(file_id)) => verdict(core.client.decline_file(file_id)),
-            _ => closed(),
+        match id(file_id) {
+            Some(file_id) => verdict(data::decline_file(file_id)),
+            None => closed(),
         }
     }
 
     pub fn pause(&self, file_id: &QString) -> QString {
-        match (account::core(), id(file_id)) {
-            (Some(core), Some(file_id)) => verdict(core.client.pause_file(file_id)),
-            _ => closed(),
+        match id(file_id) {
+            Some(file_id) => verdict(data::pause_file(file_id)),
+            None => closed(),
         }
     }
 
     pub fn preview(&self, file_id: &QString) -> QString {
-        let (Some(core), Some(file_id)) = (account::core(), id(file_id)) else { return QString::default() };
-        let mut guard = PREVIEWS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let cache = guard.get_or_insert_with(HashMap::new);
-        if let Some(url) = cache.get(&file_id) {
-            return QString::from(url);
+        let Some(file_id) = id(file_id) else { return QString::default() };
+        let known = PREVIEWS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get_or_insert_with(HashMap::new)
+            .get(&file_id)
+            .cloned();
+        if let Some(url) = known {
+            return QString::from(&url);
         }
-        let url = core
-            .client
-            .preview_of(file_id.clone())
-            .ok()
-            .flatten()
-            .map(|bytes| avatars::data_url(&bytes))
-            .unwrap_or_default();
-        cache.insert(file_id, url.clone());
+        let loaded = data::preview(&file_id);
+        // У второго экрана «нет» значит «ещё едет с телефона»: запоминать
+        // нельзя, иначе приехавшее превью так и не покажется.
+        if loaded.is_none() && data::is_companion() {
+            return QString::default();
+        }
+        let url = loaded.map(|bytes| avatars::data_url(&bytes)).unwrap_or_default();
+        PREVIEWS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get_or_insert_with(HashMap::new)
+            .insert(file_id, url.clone());
         QString::from(&url)
     }
 
@@ -453,7 +574,7 @@ impl qobject::Files {
         let hex = file_id.to_string();
         let purpose = purpose.to_string();
         let qt_thread = self.qt_thread();
-        let (Some(core), Some(raw_id)) = (account::core(), id(file_id)) else {
+        let (Some(open), Some(raw_id)) = (data::open(), id(file_id)) else {
             return self.failed(file_id.clone(), closed());
         };
         let name = safe_name(&name.to_string());
@@ -477,14 +598,18 @@ impl qobject::Files {
             let mut last = 0.0;
             let progress_thread = qt_thread.clone();
             let progress_id = hex.clone();
-            let done = write_file(&core.client, &raw_id, &destination, |fraction| {
+            let progress = |fraction: f64| {
                 // Не чаще раза на процент: событие на каждый кусок — лишнее.
                 if fraction - last >= 0.01 || fraction >= 1.0 {
                     last = fraction;
                     let file_id = QString::from(&progress_id);
                     let _ = progress_thread.queue(move |files| files.saving(file_id, fraction));
                 }
-            });
+            };
+            let done = match &open {
+                data::Open::Client(client) => write_file(client, &raw_id, &destination, progress),
+                data::Open::Companion(companion) => fetch_from_phone(companion, &raw_id, &destination, progress),
+            };
             let _ = qt_thread.queue(move |files| match done {
                 Ok(()) => files.saved(
                     QString::from(&hex),

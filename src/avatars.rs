@@ -8,7 +8,9 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use ratatosk_ffi::{FfiEvent, RatatoskClient};
+use ratatosk_ffi::FfiEvent;
+
+use crate::data;
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum Whose {
@@ -25,21 +27,34 @@ fn cached(whose: Whose, load: impl FnOnce() -> Option<Vec<u8>>) -> String {
     if let Some(url) = cache.get(&whose) {
         return url.clone();
     }
-    let url = load().map(|bytes| data_url(&bytes)).unwrap_or_default();
-    cache.insert(whose, url.clone());
+    // Запрос идёт без замка: у второго экрана он уходит телефону, а ответ
+    // приходит событием, которое само чистит эту память.
+    drop(guard);
+    let loaded = load();
+    // У второго экрана «нет» значит «ещё не приехало»: запоминать нельзя,
+    // иначе приехавшее лицо так и не покажется.
+    if loaded.is_none() && data::is_companion() {
+        return String::new();
+    }
+    let url = loaded.map(|bytes| data_url(&bytes)).unwrap_or_default();
+    CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get_or_insert_with(HashMap::new)
+        .insert(whose, url.clone());
     url
 }
 
-pub fn mine(client: &RatatoskClient) -> String {
-    cached(Whose::Me, || client.my_avatar().ok().flatten())
+pub fn mine() -> String {
+    cached(Whose::Me, data::my_avatar)
 }
 
-pub fn of_contact(client: &RatatoskClient, peer_ik: &[u8]) -> String {
-    cached(Whose::Contact(peer_ik.to_vec()), || client.avatar_of(peer_ik.to_vec()).ok().flatten())
+pub fn of_contact(peer_ik: &[u8]) -> String {
+    cached(Whose::Contact(peer_ik.to_vec()), || data::contact_avatar(peer_ik))
 }
 
-pub fn of_group(client: &RatatoskClient, chat_id: &[u8]) -> String {
-    cached(Whose::Group(chat_id.to_vec()), || client.group_avatar(chat_id.to_vec()).ok().flatten())
+pub fn of_group(chat_id: &[u8]) -> String {
+    cached(Whose::Group(chat_id.to_vec()), || data::group_avatar(chat_id))
 }
 
 /// Событие ядра: устаревшее выбрасывается, следующий показ перечитает.
