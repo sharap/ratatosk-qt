@@ -15,6 +15,7 @@ qrcode = { version = "0.14", default-features = false }
 # Ядро подключается как обычный крейт Rust: ни uniffi, ни JNA между окном
 # и ядром нет. Сам каталог ядра проба не трогает.
 ratatosk-ffi = { path = "../ratatosk-core/crates/ffi" }
+sha2 = "0.10"
 
 [build-dependencies]
 cxx-qt-build = { version = "0.10", features = ["link_qt_object_files"] }

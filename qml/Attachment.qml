@@ -79,7 +79,7 @@ ColumnLayout {
         Layout.preferredWidth: Math.min(260, implicitWidth)
         Layout.preferredHeight: implicitWidth > 0 ? Layout.preferredWidth * implicitHeight / implicitWidth : 0
         visible: item.kind === "" && item.hasPreview && item.picture && status === Image.Ready
-        source: item.kind === "" && item.hasPreview && item.picture ? item.files.preview(item.fileId) : ""
+        source: item.kind === "" && item.hasPreview && item.picture && item.files.previewRev >= 0 ? item.files.preview(item.fileId) : ""
         sourceSize.width: 520
         sourceSize.height: 520
         fillMode: Image.PreserveAspectFit
@@ -122,7 +122,7 @@ ColumnLayout {
 
                     anchors.fill: parent
                     visible: false
-                    source: item.kind === "voice" && item.hasPreview ? item.files.preview(item.fileId) : ""
+                    source: item.kind === "voice" && item.hasPreview && item.files.previewRev >= 0 ? item.files.preview(item.fileId) : ""
                     sourceSize.width: 480
                     sourceSize.height: 96
                     fillMode: Image.Stretch
@@ -182,7 +182,7 @@ ColumnLayout {
 
             anchors.fill: parent
             visible: false
-            source: item.kind === "video" && item.hasPreview ? item.files.preview(item.fileId) : ""
+            source: item.kind === "video" && item.hasPreview && item.files.previewRev >= 0 ? item.files.preview(item.fileId) : ""
             sourceSize.width: 400
             sourceSize.height: 400
             fillMode: Image.PreserveAspectCrop

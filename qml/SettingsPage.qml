@@ -12,6 +12,7 @@ DetailPage {
     required property Mesh mesh
     required property Nostr nostr
     required property Files files
+    required property Pairing pairing
     signal exportRequested()
     signal mergeRequested()
     // Цвета темы на выбор: имя для настройки и сам цвет.
@@ -45,6 +46,7 @@ DetailPage {
         mesh.refresh()
         nostr.refresh()
         files.refresh()
+        pairing.refresh()
     }
     // Пороги автоприёма на выбор, в байтах: -1 — только вручную.
     readonly property var acceptLimits: [-1, 1048576, 5242880, 26214400, 104857600, files.maxFileBytes]
@@ -168,6 +170,13 @@ DetailPage {
         wrapMode: Text.Wrap
         color: Material.color(Material.Red)
     }
+
+    // Ступени доставки, меш и пределы — дело полного клиента: у второго
+    // экрана своих транспортов нет, он говорит только с телефоном.
+    ColumnLayout {
+        Layout.fillWidth: true
+        visible: !Session.companion
+        spacing: 12
 
     // --- Транспорты -------------------------------------------------------------
 
@@ -530,11 +539,72 @@ DetailPage {
         }
     }
 
+    }
+
     // --- Файлы ----------------------------------------------------------------------
+
+    // --- Второй экран ---------------------------------------------------------------
+
+    Section {
+        visible: Session.companion
+        text: qsTr("Второй экран")
+    }
+    Row {
+        visible: Session.companion
+        name: qsTr("Хранить копию переписки на этом компьютере")
+        hint: Session.companionCache
+            ? qsTr("Выключение стирает уже сохранённое. Без копии окно показывает только то, что приехало с телефона в этот раз.")
+            : qsTr("Сохранять копию переписки на этом компьютере для работы без телефона")
+
+        Switch {
+            checked: Session.companionCache
+            onToggled: {
+                if (!checked)
+                    return page.tell(Session.switchCompanionCache(false))
+                // Чего это шифрование не даёт — до включения.
+                checked = false
+                confirm.title = qsTr("Что даёт и чего не даёт этот файл")
+                confirm.acceptText = qsTr("Включить")
+                confirm.ask([qsTr("Копия переписки шифруется, но ключ выводится из ссылки сопряжения, которая лежит на этой же машине. Значит защита работает против скопированного файла и резервной копии — и не работает против забранного компьютера.")],
+                    () => page.tell(Session.switchCompanionCache(true)))
+            }
+        }
+    }
+    Label {
+        Layout.fillWidth: true
+        visible: Session.companion
+        text: qsTr("Обычно телефон находит второй экран сам. Если он в другой сети, за VPN или в гостевом Wi-Fi, введите на телефоне эти значения руками.")
+        opacity: 0.7
+        font.pixelSize: 12
+        wrapMode: Text.Wrap
+    }
+    Label {
+        Layout.fillWidth: true
+        visible: Session.companion
+        text: qsTr("Порт") + ": " + Session.endpointPort + "\n" + qsTr("Ключ этого экрана") + ": " + Session.endpointKey
+        textFormat: Text.PlainText
+        font.family: "monospace"
+        font.pixelSize: 12
+        wrapMode: Text.WrapAnywhere
+    }
+    Button {
+        visible: Session.companion
+        flat: true
+        text: qsTr("Копировать")
+        onClicked: {
+            clipboard.text = Session.endpointKey
+            clipboard.selectAll()
+            clipboard.copy()
+        }
+    }
+    TextEdit { id: clipboard; visible: false }
 
     Section { text: qsTr("Настройки файлов") }
 
+    // Порог автоприёма хранит ядро полного клиента; у второго экрана
+    // файлы принимает телефон.
     Row {
+        visible: !Session.companion
         name: qsTr("Автоприем файлов до")
 
         ComboBox {
@@ -567,6 +637,7 @@ DetailPage {
         }
     }
     Row {
+        visible: !Session.companion
         name: qsTr("Очистить потерянные файлы")
         hint: qsTr("Удаляет фрагменты вложений, которые больше ни к чему не относятся.")
 
@@ -674,6 +745,23 @@ DetailPage {
         }
     }
 
+    Section {
+        visible: !Session.companion
+        text: qsTr("Сопряжённые устройства")
+    }
+    PairedDevices {
+        Layout.fillWidth: true
+        visible: !Session.companion
+        pairing: page.pairing
+        onRefused: reason => page.tell(reason)
+    }
+
+    // Резервная копия — архив своей базы; у второго экрана базы нет.
+    ColumnLayout {
+        Layout.fillWidth: true
+        visible: !Session.companion
+        spacing: 12
+
     // --- Резервная копия -----------------------------------------------------------
 
     Section { text: qsTr("Резервная копия") }
@@ -703,6 +791,8 @@ DetailPage {
         }
     }
 
+    }
+
     // --- Аккаунт -----------------------------------------------------------------------
 
     Section { text: qsTr("Аккаунт") }
@@ -712,6 +802,15 @@ DetailPage {
         flat: true
         text: qsTr("Сменить аккаунт")
         onClicked: Session.logout()
+    }
+    // Забыть телефон на этом компьютере: ссылку и сохранённую копию.
+    Button {
+        Layout.fillWidth: true
+        visible: Session.companion
+        flat: true
+        text: qsTr("Отвязать и сменить аккаунт")
+        Material.foreground: Material.Red
+        onClicked: Session.removePairing(Session.selectedId)
     }
     Button {
         Layout.fillWidth: true

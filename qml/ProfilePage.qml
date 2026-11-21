@@ -55,6 +55,13 @@ DetailPage {
     }
 
     Label {
+        Layout.fillWidth: true
+        visible: Session.companion
+        text: qsTr("Это второй экран телефона: ключи, отпечаток и ссылка-приглашение живут на телефоне. Фото профиля можно посмотреть и сменить здесь — оно уйдёт на телефон. Имя задаётся на телефоне.")
+        wrapMode: Text.Wrap
+        opacity: 0.7
+    }
+    Label {
         text: qsTr("Отображаемое имя")
         opacity: 0.6
         font.pixelSize: 12
@@ -71,6 +78,7 @@ DetailPage {
         }
         Button {
             flat: true
+            visible: !Session.companion
             text: qsTr("Изменить")
             onClicked: rename.open()
         }
@@ -88,12 +96,14 @@ DetailPage {
 
     Label {
         Layout.topMargin: 8
+        visible: !Session.companion
         text: qsTr("Отпечаток (IK)")
         opacity: 0.6
         font.pixelSize: 12
     }
     Label {
         Layout.fillWidth: true
+        visible: !Session.companion
         text: Session.fingerprint
         textFormat: Text.PlainText
         font.family: "monospace"
@@ -101,6 +111,7 @@ DetailPage {
     }
     RowLayout {
         Layout.fillWidth: true
+        visible: !Session.companion
         spacing: 8
 
         Button {

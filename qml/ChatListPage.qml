@@ -60,6 +60,8 @@ Page {
                     y: parent.height
 
                     MenuItem {
+                        visible: !Session.companion
+                        height: visible ? implicitHeight : 0
                         text: qsTr("Добавить контакт")
                         onTriggered: page.addContactRequested()
                     }
@@ -68,10 +70,14 @@ Page {
                         onTriggered: page.createGroupRequested()
                     }
                     MenuItem {
+                        visible: !Session.companion
+                        height: visible ? implicitHeight : 0
                         text: qsTr("Создать канал")
                         onTriggered: page.createChannelRequested()
                     }
                     MenuItem {
+                        visible: !Session.companion
+                        height: visible ? implicitHeight : 0
                         text: qsTr("Подписаться на канал")
                         onTriggered: page.subscribeRequested()
                     }
@@ -85,10 +91,38 @@ Page {
         }
     }
 
+    // Второй экран без телефона показывает то, что приехало раньше.
+    Rectangle {
+        id: linkBar
+
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.right: parent.right
+        visible: Session.companion && !Session.linked
+        height: visible ? linkText.implicitHeight + 16 : 0
+        color: Qt.alpha(Material.color(Material.Orange), 0.2)
+
+        Label {
+            id: linkText
+
+            // Не anchors.fill: высота полосы считается от текста, и привязка
+            // текста к полосе замкнула бы круг.
+            x: 8
+            y: 8
+            width: parent.width - 16
+            text: list.count > 0
+                ? qsTr("Данные с прошлого подключения — телефон ещё не ответил")
+                : qsTr("Подключаемся к телефону…")
+            wrapMode: Text.Wrap
+            font.pixelSize: 12
+        }
+    }
+
     ListView {
         id: list
 
         anchors.fill: parent
+        anchors.topMargin: linkBar.height
         clip: true
 
         delegate: ItemDelegate {
@@ -175,6 +209,7 @@ Page {
             opacity: 0.7
             text: Session.error !== ""
                 ? Session.error
+                : Session.companion ? qsTr("Чаты появятся, когда ответит телефон.")
                 : qsTr("Чатов пока нет. Добавьте контакт по ссылке — меню «⋮».")
         }
     }

@@ -10,6 +10,7 @@ EntryPage {
     property alias model: rows.model
     signal createRequested()
     signal restoreRequested()
+    signal companionRequested()
 
     heading: qsTr("Выберите аккаунт")
 
@@ -21,10 +22,12 @@ EntryPage {
 
             required property string accountId
             required property string label
+            // Запомненное сопряжение второго экрана, а не свой аккаунт.
+            required property bool companion
 
             Layout.fillWidth: true
             enabled: !Session.opening
-            onClicked: Session.select(accountId, label)
+            onClicked: companion ? Session.openPairing(accountId) : Session.select(accountId, label)
 
             contentItem: RowLayout {
                 spacing: 12
@@ -42,18 +45,35 @@ EntryPage {
                         font.pixelSize: 17
                     }
                 }
-                Label {
+                ColumnLayout {
                     Layout.fillWidth: true
-                    text: row.label
-                    font.pixelSize: 16
-                    elide: Text.ElideRight
+                    spacing: 0
+
+                    Label {
+                        Layout.fillWidth: true
+                        text: row.label
+                        textFormat: Text.PlainText
+                        font.pixelSize: 16
+                        elide: Text.ElideRight
+                    }
+                    Label {
+                        visible: row.companion
+                        text: qsTr("Второй экран")
+                        opacity: 0.6
+                        font.pixelSize: 12
+                    }
                 }
                 ToolButton {
                     text: "✕"
                     opacity: 0.6
                     ToolTip.visible: hovered
-                    ToolTip.text: qsTr("Удалить аккаунт")
+                    ToolTip.text: row.companion ? qsTr("Удалить сопряжение") : qsTr("Удалить аккаунт")
                     onClicked: {
+                        if (row.companion) {
+                            unpair.deviceId = row.accountId
+                            unpair.label = row.label
+                            return unpair.open()
+                        }
                         removal.accountId = row.accountId
                         removal.label = row.label
                         removal.refusal = ""
@@ -78,7 +98,7 @@ EntryPage {
         BusyIndicator { Layout.preferredWidth: 32; Layout.preferredHeight: 32 }
         Label {
             Layout.fillWidth: true
-            text: qsTr("Поиск скрытого аккаунта...")
+            text: qsTr("Подождите…")
             wrapMode: Text.Wrap
         }
     }
@@ -103,12 +123,60 @@ EntryPage {
         }
     }
 
-    Button {
+    Flow {
         Layout.alignment: Qt.AlignHCenter
-        flat: true
-        enabled: !Session.opening
-        text: qsTr("Восстановить из архива")
-        onClicked: page.restoreRequested()
+        spacing: 8
+
+        Button {
+            flat: true
+            enabled: !Session.opening
+            text: qsTr("Войти как компаньон")
+            onClicked: page.companionRequested()
+        }
+        Button {
+            flat: true
+            enabled: !Session.opening
+            text: qsTr("Восстановить из архива")
+            onClicked: page.restoreRequested()
+        }
+    }
+
+    Dialog {
+        id: unpair
+
+        property string deviceId: ""
+        property string label: ""
+
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(parent.width - 32, 420)
+        modal: true
+        title: qsTr("Удалить сопряжение")
+        onAccepted: Session.removePairing(deviceId)
+
+        ColumnLayout {
+            anchors.fill: parent
+
+            Label {
+                Layout.fillWidth: true
+                text: qsTr("Этот компьютер забудет телефон «%1»: ссылку сопряжения и сохранённую копию переписки. На самом телефоне сопряжение останется — отозвать его можно там.").arg(unpair.label)
+                wrapMode: Text.Wrap
+            }
+        }
+
+        footer: DialogButtonBox {
+            Button {
+                flat: true
+                text: qsTr("Отмена")
+                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
+            }
+            Button {
+                flat: true
+                text: qsTr("Удалить")
+                Material.foreground: Material.Red
+                DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
+            }
+        }
     }
 
     Dialog {

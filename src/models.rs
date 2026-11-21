@@ -294,9 +294,9 @@ use std::pin::Pin;
 
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{QByteArray, QHash, QHashPair_i32_QByteArray, QModelIndex, QString, QVariant, QVector};
-use ratatosk_ffi::{FfiAccount, FfiDeliveryStatus, FfiEvent, FfiMessage};
+use ratatosk_ffi::{FfiDeliveryStatus, FfiEvent, FfiMessage};
 
-use crate::{account, avatars, channels, data, markup, prefs, voice};
+use crate::{account, avatars, channels, data, markup, pairings, prefs, voice};
 
 /// `Qt::UserRole`: роли модели начинаются с него.
 const USER_ROLE: i32 = 0x0100;
@@ -315,11 +315,37 @@ fn text(value: &str) -> QVariant {
 
 // --- Аккаунты на экране входа ------------------------------------------------
 
-const ACCOUNT_ROLES: [&str; 3] = ["accountId", "label", "createdMs"];
+const ACCOUNT_ROLES: [&str; 4] = ["accountId", "label", "createdMs", "companion"];
+
+/// Строка экрана входа: аккаунт из реестра или запомненное сопряжение
+/// второго экрана.
+struct AccountRow {
+    id: String,
+    label: String,
+    created_ms: u64,
+    companion: bool,
+}
 
 #[derive(Default)]
 pub struct AccountListModelRust {
-    rows: Vec<FfiAccount>,
+    rows: Vec<AccountRow>,
+}
+
+fn load_accounts() -> Vec<AccountRow> {
+    let mut rows: Vec<AccountRow> = account::accounts()
+        .into_iter()
+        .map(|account| AccountRow {
+            id: account::to_hex(&account.id),
+            label: account.label,
+            created_ms: account.created_ms,
+            companion: false,
+        })
+        .collect();
+    rows.extend(pairings::ids().into_iter().filter_map(|id| {
+        let pairing = pairings::get(&id)?;
+        Some(AccountRow { id, label: pairing.phone_name, created_ms: 0, companion: true })
+    }));
+    rows
 }
 
 impl cxx_qt::Initialize for qobject::AccountListModel {
@@ -332,7 +358,7 @@ impl qobject::AccountListModel {
     pub fn refresh(mut self: Pin<&mut Self>) {
         unsafe {
             self.as_mut().begin_reset_model();
-            self.as_mut().rust_mut().rows = account::accounts();
+            self.as_mut().rust_mut().rows = load_accounts();
             self.as_mut().end_reset_model();
         }
     }
@@ -342,9 +368,10 @@ impl qobject::AccountListModel {
             return QVariant::default();
         };
         match role - USER_ROLE {
-            0 => text(&account::to_hex(&row.id)),
+            0 => text(&row.id),
             1 => text(&row.label),
             2 => QVariant::from(&(row.created_ms as f64)),
+            3 => QVariant::from(&row.companion),
             _ => QVariant::default(),
         }
     }

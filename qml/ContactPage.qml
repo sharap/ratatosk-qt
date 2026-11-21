@@ -101,6 +101,7 @@ DetailPage {
         Button {
             Layout.fillWidth: true
             flat: true
+            visible: !Session.companion
             text: qsTr("Изменить имя")
             onClicked: rename.open()
         }
@@ -108,9 +109,18 @@ DetailPage {
 
     // --- Сверка ---------------------------------------------------------------
 
+    // Ключей и сверки личности на втором экране нет.
+    Label {
+        Layout.fillWidth: true
+        visible: page.card.known && Session.companion
+        text: (page.card.verified ? "✓ " + qsTr("Профиль подтвержден") + ". " : "")
+            + qsTr("Второй экран показывает только имя и фото: ключей и сверки личности на нём нет. Подтвердить личность можно на телефоне.")
+        wrapMode: Text.Wrap
+        opacity: 0.7
+    }
     Pane {
         Layout.fillWidth: true
-        visible: page.card.known
+        visible: page.card.known && !Session.companion
         Material.elevation: 1
 
         ColumnLayout {
@@ -184,7 +194,7 @@ DetailPage {
     }
     Button {
         Layout.fillWidth: true
-        visible: page.card.known
+        visible: page.card.known && !Session.companion
         flat: true
         text: qsTr("Удалить контакт")
         Material.foreground: Material.Red

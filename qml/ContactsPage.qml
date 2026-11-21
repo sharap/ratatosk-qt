@@ -24,6 +24,7 @@ Page {
                 elide: Text.ElideRight
             }
             ToolButton {
+                visible: !Session.companion
                 text: "+"
                 font.pixelSize: 22
                 ToolTip.visible: hovered

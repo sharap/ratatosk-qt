@@ -14,6 +14,8 @@ mod mesh;
 mod models;
 mod notify;
 mod osk;
+mod pairing;
+mod pairings;
 mod prefs;
 mod secrets;
 mod seed;

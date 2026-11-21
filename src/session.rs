@@ -26,6 +26,17 @@ pub mod qobject {
         // спрашивать нечего: у аккаунта без PIN поле было бы вопросом
         // о том, чего нет.
         #[qproperty(bool, pin_required, cxx_name = "pinRequired")]
+        // Открыт второй экран телефона, а не полный клиент: своей базы
+        // и ключей нет, всё показанное приехало с телефона.
+        #[qproperty(bool, companion)]
+        // Телефон на связи. Пока нет — показано то, что приехало раньше.
+        #[qproperty(bool, linked)]
+        // Как телефону найти этот экран, если он не находит его сам: порт
+        // и ключ вводят на телефоне руками.
+        #[qproperty(i32, endpoint_port, cxx_name = "endpointPort")]
+        #[qproperty(QString, endpoint_key, cxx_name = "endpointKey")]
+        // Хранится ли снимок переписки второго экрана на диске.
+        #[qproperty(bool, companion_cache, cxx_name = "companionCache")]
         // Есть ли системное хранилище секретов: без него аккаунт к этому
         // компьютеру не привязать.
         #[qproperty(bool, secret_store, cxx_name = "secretStore")]
@@ -114,6 +125,29 @@ pub mod qobject {
         #[cxx_name = "findHidden"]
         fn find_hidden(self: Pin<&mut Session>, pin: &QString);
 
+        /// Подключает этот компьютер вторым экраном по ссылке сопряжения.
+        /// `remember` — запомнить сопряжение и хранить снимок переписки;
+        /// `port` 0 — порт выберет система; `tor` — поднять свой onion.
+        #[qinvokable]
+        #[cxx_name = "linkCompanion"]
+        fn link_companion(self: Pin<&mut Session>, uri: &QString, remember: bool, port: i32, peer: &QString, tor: bool);
+
+        /// Открывает сохранённое сопряжение: ссылка — из хранилища секретов.
+        #[qinvokable]
+        #[cxx_name = "openPairing"]
+        fn open_pairing(self: Pin<&mut Session>, device_id: &QString);
+
+        /// Забывает сопряжение: запись, ссылку и снимок переписки.
+        #[qinvokable]
+        #[cxx_name = "removePairing"]
+        fn remove_pairing(self: Pin<&mut Session>, device_id: &QString);
+
+        /// Включает или выключает снимок переписки второго экрана.
+        /// Пустая строка — получилось, иначе текст отказа.
+        #[qinvokable]
+        #[cxx_name = "switchCompanionCache"]
+        fn switch_companion_cache(self: Pin<&mut Session>, enabled: bool) -> QString;
+
         /// Закрывает открытый аккаунт: назад к экрану входа.
         #[qinvokable]
         fn logout(self: Pin<&mut Session>);
@@ -188,9 +222,10 @@ use std::pin::Pin;
 use cxx_qt::Threading;
 use cxx_qt_lib::QString;
 
+use ratatosk_ffi::companion::FfiCompanionEvent;
 use ratatosk_ffi::FfiEvent;
 
-use crate::{account, avatars, data, prefs, secrets};
+use crate::{account, avatars, data, pairings, prefs, secrets};
 
 /// Имя скрытого аккаунта на экране: своего у него нет — он вне реестра.
 const HIDDEN_LABEL: &str = "Скрытый аккаунт";
@@ -201,6 +236,11 @@ pub struct SessionRust {
     selected_id: QString,
     selected_label: QString,
     pin_required: bool,
+    companion: bool,
+    linked: bool,
+    endpoint_port: i32,
+    endpoint_key: QString,
+    companion_cache: bool,
     secret_store: bool,
     device_bound: bool,
     fingerprint: QString,
@@ -239,6 +279,11 @@ impl Default for SessionRust {
             selected_id: QString::default(),
             selected_label: QString::default(),
             pin_required: false,
+            companion: false,
+            linked: false,
+            endpoint_port: 0,
+            endpoint_key: QString::default(),
+            companion_cache: false,
             secret_store: false,
             device_bound: false,
             fingerprint: QString::default(),
@@ -291,6 +336,18 @@ impl cxx_qt::Initialize for qobject::Session {
             let available = secrets::available();
             let _ = probe.queue(move |session| session.set_secret_store(available));
         });
+        let links = self.qt_thread();
+        crate::companion::subscribe(move |event| match event {
+            FfiCompanionEvent::Linked => links.queue(|session| session.set_linked(true)).is_ok(),
+            FfiCompanionEvent::Unlinked => links.queue(|session| session.set_linked(false)).is_ok(),
+            FfiCompanionEvent::Revoked => links
+                .queue(|mut session| {
+                    session.as_mut().set_linked(false);
+                    session.told(QString::from("Сопряжение отозвано на телефоне"));
+                })
+                .is_ok(),
+            _ => true,
+        });
         let qt_thread = self.qt_thread();
         account::subscribe(move |event| match event {
             FfiEvent::OwnAvatarChanged => qt_thread.queue(|session| session.reload_avatar()).is_ok(),
@@ -316,6 +373,9 @@ impl cxx_qt::Initialize for qobject::Session {
         if let Some(account) = pick {
             let id = QString::from(&account::to_hex(&account.id));
             self.select(&id, &QString::from(&account.label));
+        } else if let Some(device_id) = last.filter(|id| pairings::get(id).is_some()) {
+            // В прошлый раз был открыт второй экран — открываем его же.
+            self.open_pairing(&QString::from(&device_id));
         }
     }
 }
@@ -479,15 +539,114 @@ impl qobject::Session {
         });
     }
 
+    pub fn link_companion(self: Pin<&mut Self>, uri: &QString, remember: bool, port: i32, peer: &QString, tor: bool) {
+        let port = u16::try_from(port).unwrap_or(0);
+        let peer = Some(peer.to_string().trim().to_owned()).filter(|peer| !peer.is_empty());
+        self.start_companion(uri.to_string().trim().to_owned(), None, remember, port, peer, tor);
+    }
+
+    pub fn open_pairing(mut self: Pin<&mut Self>, device_id: &QString) {
+        let device_id = device_id.to_string();
+        let Some(pairing) = pairings::get(&device_id) else { return };
+        self.as_mut().set_selected_id(QString::from(&device_id));
+        self.as_mut().set_selected_label(QString::from(&pairing.phone_name));
+        self.as_mut().set_pin_required(false);
+        // Чтение связки ключей может спросить пароль — не на потоке окна;
+        // делает это тот же поток, что и подключение.
+        self.start_companion(String::new(), Some(device_id), pairing.use_cache, 0, None, pairing.use_tor);
+    }
+
+    /// Подключает второй экран на своём потоке. `known` — идентификатор
+    /// сохранённого сопряжения: тогда ссылка берётся из хранилища секретов.
+    fn start_companion(
+        mut self: Pin<&mut Self>,
+        uri: String,
+        known: Option<String>,
+        remember: bool,
+        port: u16,
+        peer: Option<String>,
+        tor: bool,
+    ) {
+        if self.opening {
+            return;
+        }
+        self.as_mut().set_opening(true);
+        self.as_mut().set_error(QString::default());
+        let qt_thread = self.qt_thread();
+        std::thread::spawn(move || {
+            let opened = pairings::connect(uri, known, remember, port, peer, tor);
+            let _ = qt_thread.queue(move |session| session.companion_opened(opened));
+        });
+    }
+
+    fn companion_opened(mut self: Pin<&mut Self>, opened: Result<pairings::Connected, String>) {
+        self.as_mut().set_opening(false);
+        let connected = match opened {
+            Ok(connected) => connected,
+            Err(reason) => {
+                // Не вышло — назад к списку, с объяснением.
+                self.as_mut().set_selected_id(QString::default());
+                self.as_mut().set_selected_label(QString::default());
+                return self.set_error(QString::from(&reason));
+            }
+        };
+        let companion = connected.companion;
+        prefs::set("last", Some(&companion.id));
+        self.as_mut().set_selected_id(QString::from(&companion.id));
+        self.as_mut().set_selected_label(QString::from(&connected.phone_name));
+        self.as_mut().set_display_name(QString::from(&connected.phone_name));
+        self.as_mut().set_endpoint_port(i32::from(companion.handle.port()));
+        self.as_mut().set_endpoint_key(QString::from(&account::to_hex(&companion.handle.desktop_ik())));
+        self.as_mut().set_companion_cache(connected.cached);
+        self.as_mut().set_linked(companion.linked());
+        account::adopt_companion(companion);
+        self.as_mut().set_companion(true);
+        self.as_mut().accounts_changed();
+        self.as_mut().reload_avatar();
+        self.as_mut().set_ready(true);
+    }
+
+    pub fn remove_pairing(mut self: Pin<&mut Self>, device_id: &QString) {
+        let device_id = device_id.to_string();
+        // Открытое сопряжение сперва закрывается: стирать снимок из-под
+        // живого ядра нельзя.
+        if self.companion && self.selected_id.to_string() == device_id {
+            self.as_mut().logout();
+        }
+        pairings::forget(&device_id);
+        if prefs::get("last").as_deref() == Some(device_id.as_str()) {
+            prefs::set("last", None);
+        }
+        self.accounts_changed();
+    }
+
+    pub fn switch_companion_cache(mut self: Pin<&mut Self>, enabled: bool) -> QString {
+        let Some(companion) = account::companion() else { return QString::from("аккаунт не открыт") };
+        match pairings::set_cache(&companion, enabled) {
+            Ok(()) => {
+                self.as_mut().set_companion_cache(enabled);
+                self.accounts_changed();
+                QString::default()
+            }
+            Err(reason) => QString::from(&reason),
+        }
+    }
+
     pub fn logout(mut self: Pin<&mut Self>) {
-        // Сначала экран: модели перестают ходить в ядро, потом оно уходит.
-        self.as_mut().set_ready(false);
+        // Сначала ядро, потом экран: по смене `ready` модели перечитывают
+        // списки и должны увидеть уже закрытый аккаунт, а не прежние чаты.
         account::close();
+        self.as_mut().set_ready(false);
         self.as_mut().set_fingerprint(QString::default());
         self.as_mut().set_contact_uri(QString::default());
         self.as_mut().set_display_name(QString::default());
         self.as_mut().set_avatar(QString::default());
         self.as_mut().set_device_bound(false);
+        self.as_mut().set_companion(false);
+        self.as_mut().set_linked(false);
+        self.as_mut().set_endpoint_port(0);
+        self.as_mut().set_endpoint_key(QString::default());
+        self.as_mut().set_companion_cache(false);
         self.deselect();
     }
 

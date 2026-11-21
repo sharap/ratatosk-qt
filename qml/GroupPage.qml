@@ -68,7 +68,7 @@ DetailPage {
     }
     Label {
         Layout.fillWidth: true
-        visible: page.card.known
+        visible: page.card.known && page.card.createdMs > 0
         horizontalAlignment: Text.AlignHCenter
         text: qsTr("Создана: %1").arg(new Date(page.card.createdMs).toLocaleDateString(Qt.locale(), "d MMMM yyyy"))
         opacity: 0.6

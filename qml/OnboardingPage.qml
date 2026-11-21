@@ -11,6 +11,7 @@ EntryPage {
     property bool canCancel: false
     signal cancelled()
     signal restoreRequested()
+    signal companionRequested()
 
     readonly property bool filled: label.text.trim() !== "" && name.text.trim() !== ""
 
@@ -115,12 +116,22 @@ EntryPage {
         }
     }
 
-    Button {
+    Flow {
         Layout.alignment: Qt.AlignHCenter
-        flat: true
-        enabled: !Session.opening
-        text: qsTr("Восстановить из архива")
-        onClicked: page.restoreRequested()
+        spacing: 8
+
+        Button {
+            flat: true
+            enabled: !Session.opening
+            text: qsTr("Войти как компаньон")
+            onClicked: page.companionRequested()
+        }
+        Button {
+            flat: true
+            enabled: !Session.opening
+            text: qsTr("Восстановить из архива")
+            onClicked: page.restoreRequested()
+        }
     }
 
     Label {

@@ -237,6 +237,7 @@ ApplicationWindow {
             contacts.refresh()
             transports.refresh()
             files.refresh()
+            pairing.refresh()
             if (Session.ready)
                 root.rehearse()
         }
@@ -260,6 +261,7 @@ ApplicationWindow {
     Transports { id: transports }
     Files { id: files }
     Voice { id: voice }
+    Pairing { id: pairing }
     Mesh { id: mesh }
     Nostr { id: nostr }
     ContactCard { id: contactCard }
@@ -355,6 +357,7 @@ ApplicationWindow {
         canCancel: root.accountCount > 0
         onCancelled: root.creating = false
         onRestoreRequested: backupFlow.startRestore()
+        onCompanionRequested: companionDialog.open()
     }
     UnlockPage {
         id: unlockPage
@@ -368,6 +371,7 @@ ApplicationWindow {
         model: accounts
         onCreateRequested: root.creating = true
         onRestoreRequested: backupFlow.startRestore()
+        onCompanionRequested: companionDialog.open()
     }
 
     RowLayout {
@@ -517,6 +521,7 @@ ApplicationWindow {
                 mesh: mesh
                 nostr: nostr
                 files: files
+                pairing: pairing
                 onExportRequested: backupFlow.startExport()
                 onMergeRequested: backupFlow.startMerge()
                 themeColors: root.themeColors
@@ -535,6 +540,7 @@ ApplicationWindow {
         backup: backup
     }
 
+    CompanionDialog { id: companionDialog }
     AddContactDialog { id: addContact }
     ChannelDialogs {
         id: channelDialogs

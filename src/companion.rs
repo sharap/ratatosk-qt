@@ -278,7 +278,17 @@ impl Companion {
 
     /// Последнее сообщение чата так, как его знает список телефона.
     pub fn last_of(&self, chat_id: &[u8]) -> Option<(String, u64)> {
-        self.state()
+        let state = self.state();
+        // Уже приехавшая переписка свежее списка: телефон присылает его реже.
+        if let Some(last) = state.history.get(chat_id).and_then(|window| window.last()) {
+            let line = if last.body.is_empty() && !last.files.is_empty() {
+                last.files.iter().map(|file| file.name.as_str()).collect::<Vec<_>>().join(", ")
+            } else {
+                last.body.clone()
+            };
+            return Some((line, last.wall_ms));
+        }
+        state
             .chats
             .iter()
             .find(|chat| chat.chat_id == chat_id)

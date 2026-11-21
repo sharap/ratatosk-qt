@@ -22,6 +22,9 @@ pub mod qobject {
         #[qproperty(f64, max_file_bytes, cxx_name = "maxFileBytes")]
         #[qproperty(i32, max_files, cxx_name = "maxFiles")]
         #[qproperty(i32, max_preview_bytes, cxx_name = "maxPreviewBytes")]
+        // Растёт, когда с телефона приезжает превью: по нему строки
+        // переписки спрашивают превью заново.
+        #[qproperty(i32, preview_rev, cxx_name = "previewRev")]
         type Files = super::FilesRust;
 
         /// Приём: сколько легло, от 0 до 1.
@@ -132,6 +135,7 @@ pub struct FilesRust {
     max_file_bytes: f64,
     max_files: i32,
     max_preview_bytes: i32,
+    preview_rev: i32,
 }
 
 impl Default for FilesRust {
@@ -142,6 +146,7 @@ impl Default for FilesRust {
             max_file_bytes: ratatosk_ffi::max_file_bytes() as f64,
             max_files: ratatosk_ffi::max_files_per_message() as i32,
             max_preview_bytes: ratatosk_ffi::max_preview_bytes() as i32,
+            preview_rev: 0,
         }
     }
 }
@@ -429,6 +434,16 @@ impl cxx_qt::Initialize for qobject::Files {
     fn initialize(self: Pin<&mut Self>) {
         // Второй экран: как идёт выкладывание файла с телефона.
         let stalls = self.qt_thread();
+        let previews = self.qt_thread();
+        crate::companion::subscribe(move |event| match event {
+            FfiCompanionEvent::FilePreview { .. } => previews
+                .queue(|mut files| {
+                    let rev = files.preview_rev.wrapping_add(1);
+                    files.as_mut().set_preview_rev(rev);
+                })
+                .is_ok(),
+            _ => true,
+        });
         crate::companion::subscribe(move |event| {
             let mut fetch = FETCH.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             let Some(current) = fetch.file_id.clone() else { return true };
