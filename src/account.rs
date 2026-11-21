@@ -106,6 +106,7 @@ pub fn open(id: &[u8], pin: Option<String>, display_name: String) -> Result<(), 
 /// Закрывает аккаунт: ядро останавливается, когда уходит последняя ссылка.
 pub fn close() {
     crate::avatars::clear();
+    crate::files::forget_all();
     if let Some(core) = CORE.lock().unwrap().take() {
         if let Ok(registry) = registry() {
             let _ = registry.set_foreground(None);

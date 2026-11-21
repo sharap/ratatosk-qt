@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls.Material
+import QtQuick.Dialogs
 import QtQuick.Layouts
 import chat.ratatosk.qt
 
@@ -10,6 +11,7 @@ DetailPage {
     required property Transports transports
     required property Mesh mesh
     required property Nostr nostr
+    required property Files files
     // Цвета темы на выбор: имя для настройки и сам цвет.
     required property var themeColors
 
@@ -40,6 +42,23 @@ DetailPage {
         transports.refresh()
         mesh.refresh()
         nostr.refresh()
+        files.refresh()
+    }
+    // Пороги автоприёма на выбор, в байтах: -1 — только вручную.
+    readonly property var acceptLimits: [-1, 1048576, 5242880, 26214400, 104857600, files.maxFileBytes]
+    function limitText(bytes) {
+        if (bytes < 0)
+            return qsTr("Никогда")
+        if (bytes >= files.maxFileBytes)
+            return qsTr("Всегда")
+        return qsTr("до %1").arg(megabytes(bytes))
+    }
+
+    Connections {
+        target: page.files
+        function onSwept(count, chunks, bytes) {
+            sweepResult.text = qsTr("Очищено: файлов %1, фрагментов %2, освободилось %3").arg(count).arg(chunks).arg(page.megabytes(bytes))
+        }
     }
     // Разбор строк «поле, табуляция, поле…» из моделей меша и nostr.
     function table(lines) {
@@ -509,6 +528,65 @@ DetailPage {
         }
     }
 
+    // --- Файлы ----------------------------------------------------------------------
+
+    Section { text: qsTr("Настройки файлов") }
+
+    Row {
+        name: qsTr("Автоприем файлов до")
+
+        ComboBox {
+            // Порог, которого нет в списке, показан как есть — первым.
+            readonly property var options: page.acceptLimits.indexOf(page.files.autoAccept) >= 0
+                ? page.acceptLimits : [page.files.autoAccept].concat(page.acceptLimits)
+
+            width: 150
+            model: options.map(bytes => page.limitText(bytes))
+            currentIndex: options.indexOf(page.files.autoAccept)
+            onActivated: index => page.tell(page.files.setAutoAcceptBytes(options[index]))
+        }
+    }
+    Row {
+        name: qsTr("Папка для загрузок")
+        hint: page.files.downloadDir !== "" ? page.files.downloadDir : qsTr("Загрузки/Ratatosk")
+
+        RowLayout {
+            Button {
+                flat: true
+                text: qsTr("Изменить")
+                onClicked: folder.open()
+            }
+            Button {
+                flat: true
+                visible: page.files.downloadDir !== ""
+                text: qsTr("Сбросить")
+                onClicked: page.files.setDownloadFolder("")
+            }
+        }
+    }
+    Row {
+        name: qsTr("Очистить потерянные файлы")
+        hint: qsTr("Удаляет фрагменты вложений, которые больше ни к чему не относятся.")
+
+        Button {
+            flat: true
+            text: qsTr("Очистить")
+            onClicked: {
+                sweepResult.text = ""
+                page.files.sweep()
+            }
+        }
+    }
+    Label {
+        id: sweepResult
+
+        Layout.fillWidth: true
+        visible: text !== ""
+        opacity: 0.7
+        font.pixelSize: 12
+        wrapMode: Text.Wrap
+    }
+
     // --- Сообщения ----------------------------------------------------------------
 
     Section { text: qsTr("Сообщения") }
@@ -681,6 +759,13 @@ DetailPage {
                 DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
             }
         }
+    }
+
+    FolderDialog {
+        id: folder
+
+        title: qsTr("Папка для загрузок")
+        onAccepted: page.files.setDownloadFolder(selectedFolder)
     }
 
     NoticeDialog {

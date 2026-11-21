@@ -150,6 +150,7 @@ ApplicationWindow {
             chats.refresh()
             contacts.refresh()
             transports.refresh()
+            files.refresh()
             if (Session.ready)
                 root.rehearse()
         }
@@ -167,6 +168,7 @@ ApplicationWindow {
     }
     ContactListModel { id: contacts }
     Transports { id: transports }
+    Files { id: files }
     Mesh { id: mesh }
     Nostr { id: nostr }
     ContactCard { id: contactCard }
@@ -338,6 +340,7 @@ ApplicationWindow {
                 group: root.openChat.group
                 writable: root.openChat.joined
                 ctrlEnter: root.ctrlEnter
+                files: files
                 showBack: !root.wide
                 onBack: root.back()
                 onTitleClicked: root.openChat.group
@@ -380,6 +383,7 @@ ApplicationWindow {
                 transports: transports
                 mesh: mesh
                 nostr: nostr
+                files: files
                 themeColors: root.themeColors
                 showBack: !root.wide
                 onBack: root.back()

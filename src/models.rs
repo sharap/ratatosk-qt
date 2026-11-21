@@ -190,6 +190,11 @@ pub mod qobject {
         #[qinvokable]
         fn forward(self: Pin<&mut MessageListModel>, msg_id: &QString, to_chat: &QString) -> QString;
 
+        /// Перечитывает показанное: для действий, о которых ядро событием
+        /// не сообщает (принятие файла, отправка вложения).
+        #[qinvokable]
+        fn refresh(self: Pin<&mut MessageListModel>);
+
         /// Подгружает окно более ранних сообщений.
         #[qinvokable]
         #[cxx_name = "loadOlder"]
@@ -470,8 +475,9 @@ fn load_chats() -> Vec<ChatRow> {
     };
     let preview = |message: &Option<FfiMessage>| -> String {
         match message {
+            // Вложение без подписи называется именем файла.
             Some(message) if message.body.is_empty() && !message.files.is_empty() => {
-                "Вложение".to_owned()
+                format!("📎 {}", message.files.iter().map(|file| file.name.as_str()).collect::<Vec<_>>().join(", "))
             }
             Some(message) => markup::to_plain(&message.body),
             None => String::new(),
@@ -709,14 +715,23 @@ impl cxx_qt::Initialize for qobject::MessageListModel {
     fn initialize(self: Pin<&mut Self>) {
         let qt_thread = self.qt_thread();
         account::subscribe(move |event| {
-            let about_messages = matches!(
-                event,
-                FfiEvent::MessageReceived { .. }
-                    | FfiEvent::StatusChanged { .. }
-                    | FfiEvent::MessagesDeleted { .. }
-                    | FfiEvent::MessageEdited { .. }
-                    | FfiEvent::ReactionChanged { .. }
-            );
+            // Файл собрался — в сообщении он всё ещё «не целиком»: запись
+            // о нём — снимок. Без перечитывания «Открыть» и «Сохранить»
+            // появлялись бы только после повторного входа в чат.
+            let file_settled = match event {
+                FfiEvent::FileProgress { received, total, .. } => received >= total,
+                FfiEvent::FileGone { .. } => true,
+                _ => false,
+            };
+            let about_messages = file_settled
+                || matches!(
+                    event,
+                    FfiEvent::MessageReceived { .. }
+                        | FfiEvent::StatusChanged { .. }
+                        | FfiEvent::MessagesDeleted { .. }
+                        | FfiEvent::MessageEdited { .. }
+                        | FfiEvent::ReactionChanged { .. }
+                );
             if !about_messages {
                 return true;
             }
@@ -839,6 +854,10 @@ impl qobject::MessageListModel {
             return QString::from("чат не выбран");
         };
         verdict(core.client.forward_messages(to_chat, vec![id]))
+    }
+
+    pub fn refresh(self: Pin<&mut Self>) {
+        self.reload();
     }
 
     pub fn load_older(mut self: Pin<&mut Self>) {
@@ -1018,7 +1037,30 @@ impl qobject::MessageListModel {
                 Some(None) => "\u{1}",
                 None => "",
             }),
-            16 => text(&raw.files.iter().map(|file| file.name.as_str()).collect::<Vec<_>>().join("\n")),
+            // Вложения строками: идентификатор, имя, размер, 1 — входящее,
+            // 1 — принято, 1 — получено целиком, получено кусков, всего
+            // кусков, 1 — есть превью.
+            16 => text(
+                &raw.files
+                    .iter()
+                    .map(|file| {
+                        format!(
+                            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                            account::to_hex(&file.file_id),
+                            // Табуляция и перевод строки в имени сломали бы разбор.
+                            file.name.replace(['\t', '\n'], " "),
+                            file.size_bytes,
+                            u8::from(file.incoming),
+                            u8::from(file.accepted),
+                            u8::from(file.complete),
+                            file.received_chunks,
+                            file.chunk_total,
+                            u8::from(file.has_preview),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            ),
             17 => QVariant::from(&(raw.mine
                 && !raw.body.is_empty()
                 && now_ms().saturating_sub(raw.wall_ms) < ratatosk_ffi::max_edit_age_ms())),

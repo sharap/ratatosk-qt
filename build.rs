@@ -24,10 +24,12 @@ fn main() {
                 "qml/NoticeDialog.qml",
                 "qml/LinesDialog.qml",
                 "qml/QrCode.qml",
+                "qml/Attachment.qml",
+                "qml/MediaViewer.qml",
             ]),
     )
     .qt_module("Quick")
     .qt_module("QuickControls2")
-    .files(["src/models.rs", "src/session.rs", "src/cards.rs", "src/transports.rs", "src/mesh.rs"])
+    .files(["src/models.rs", "src/session.rs", "src/cards.rs", "src/transports.rs", "src/mesh.rs", "src/files.rs"])
     .build();
 }

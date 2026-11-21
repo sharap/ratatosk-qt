@@ -3,6 +3,7 @@
 mod account;
 mod avatars;
 mod cards;
+mod files;
 mod markup;
 mod mesh;
 mod models;
@@ -34,6 +35,8 @@ fn main() {
     }
 
     let started = Instant::now();
+    // Расшифрованные копии вложений от прошлого запуска — мусор.
+    files::clear_media_cache();
     if let Err(error) = account::registry() {
         eprintln!("реестр аккаунтов не открылся: {error}");
     }

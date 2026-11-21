@@ -88,7 +88,7 @@ fn mime(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
-fn data_url(bytes: &[u8]) -> String {
+pub fn data_url(bytes: &[u8]) -> String {
     match mime(bytes) {
         Some(mime) => format!("data:{mime};base64,{}", base64(bytes)),
         None => String::new(),
@@ -116,11 +116,16 @@ fn base64(bytes: &[u8]) -> String {
 /// Картинка, которую окно подготовило и положило во временный файл.
 /// Файл после чтения стирается: это копия, и нужна она один раз.
 pub fn take_picked(path: &str) -> Result<Vec<u8>, String> {
+    take_file(path, ratatosk_ffi::max_avatar_bytes() as usize)
+}
+
+/// То же с произвольным пределом размера — для превью вложений.
+pub fn take_file(path: &str, limit: usize) -> Result<Vec<u8>, String> {
+    let path = path.trim();
     let path = path.strip_prefix("file://").unwrap_or(path);
     let bytes = std::fs::read(path).map_err(|e| format!("картинка не прочиталась: {e}"));
     let _ = std::fs::remove_file(path);
     let bytes = bytes?;
-    let limit = ratatosk_ffi::max_avatar_bytes() as usize;
     if bytes.len() > limit {
         return Err(format!("картинка больше допустимого: {} из {} КБ", bytes.len() / 1024, limit / 1024));
     }

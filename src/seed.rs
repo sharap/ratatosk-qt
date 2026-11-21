@@ -22,12 +22,36 @@ pub fn run(a: &str, b: &str, bulk: usize) {
     let (_keep_a, alice) = open(a, "Алиса");
     let (_keep_b, bob) = open(b, "Борис");
 
-    alice.add_contact(bob.my_contact_uri(), true).expect("контакт у Алисы");
-    bob.add_contact(alice.my_contact_uri(), true).expect("контакт у Бориса");
+    // Повторный запуск по тем же каталогам: контакты уже есть, и отказ
+    // «уже добавлен» — не беда.
+    let _ = alice.add_contact(bob.my_contact_uri(), true);
+    let _ = bob.add_contact(alice.my_contact_uri(), true);
     sleep(Duration::from_secs(1));
 
     let to_bob = alice.contacts().expect("контакты")[0].chat_id.clone();
     let to_alice = bob.contacts().expect("контакты")[0].chat_id.clone();
+    // Вложения от Бориса: `RATATOSK_QT_SEED_FILES` — пути через двоеточие.
+    // Первый файл Алиса принимает сама (автоприём), остальные остаются
+    // предложением — чтобы окну было что показать в обоих состояниях.
+    if let Ok(paths) = std::env::var("RATATOSK_QT_SEED_FILES") {
+        for (at, path) in paths.split(':').filter(|path| !path.is_empty()).enumerate() {
+            let limit = if at == 0 { Some(ratatosk_ffi::max_file_bytes()) } else { None };
+            alice.set_auto_accept_bytes(limit).expect("порог автоприёма");
+            let file = ratatosk_ffi::FfiOutgoingFile { path: path.to_owned(), preview: None };
+            bob.send_files(to_alice.clone(), vec![file], format!("файл {}", at + 1)).expect("отправка файла");
+            sleep(Duration::from_secs(3));
+        }
+        for message in alice.messages(to_bob.clone(), 5).unwrap_or_default() {
+            for file in &message.files {
+                println!(
+                    "у Алисы «{}»: принят={} целиком={} кусков {}/{}",
+                    file.name, file.accepted, file.complete, file.received_chunks, file.chunk_total
+                );
+            }
+        }
+        return;
+    }
+
     let lines = [
         (true, "Привет! Это проба окна на Qt."),
         (false, "Вижу. Список чатов и переписка идут из ядра напрямую?"),

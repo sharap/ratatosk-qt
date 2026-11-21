@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls.Material
+import QtQuick.Dialogs
 import QtQuick.Layouts
 import chat.ratatosk.qt
 
@@ -17,6 +18,101 @@ Page {
     property bool writable: true
     // Отправка по Ctrl+Enter: Enter тогда переносит строку.
     property bool ctrlEnter: false
+    // Вложения: действия и живой ход передач по идентификатору файла.
+    property Files files: null
+    property var receivingOf: ({})
+    property var sendingOf: ({})
+    property var stalledOf: ({})
+    property var savingOf: ({})
+    // Файлы, приложенные к ещё не отправленному сообщению.
+    property var pending: []
+    // Что просили сделать с файлом после записи — на случай, когда запись
+    // для показа в папке идёт как обычное сохранение.
+    property var showInFolder: ({})
+
+    function withEntry(map, key, value) {
+        const next = Object.assign({}, map)
+        next[key] = value
+        return next
+    }
+    function baseName(path) {
+        return decodeURIComponent(String(path).split("/").pop())
+    }
+    function folderOf(path) {
+        return path.substring(0, path.lastIndexOf("/"))
+    }
+    function attach(urls) {
+        let next = pending.slice()
+        for (const url of urls) {
+            const path = String(url)
+            if (next.indexOf(path) >= 0)
+                continue
+            if (next.length >= files.maxFiles) {
+                tell(qsTr("В одном сообщении не больше %1 файлов").arg(files.maxFiles))
+                break
+            }
+            const size = files.sizeOf(path)
+            if (size < 0) {
+                tell(qsTr("Файл не прочитался: %1").arg(baseName(path)))
+                continue
+            }
+            if (size > files.maxFileBytes) {
+                tell(qsTr("Файл слишком велик: %1").arg(baseName(path)))
+                continue
+            }
+            next.push(path)
+        }
+        pending = next
+    }
+    // Картинку — своим просмотрщиком, остальное — системным приложением.
+    // Исполняемое не открывается никогда: сохраняется и показывается в папке.
+    function openFile(fileId, name) {
+        if (files.isExecutable(name)) {
+            showInFolder = withEntry(showInFolder, fileId, true)
+            return files.save(fileId, name, "download")
+        }
+        files.save(fileId, name, files.isImage(name) ? "view" : "open")
+    }
+    function saveFile(fileId, name) {
+        files.save(fileId, name, "download")
+    }
+
+    Connections {
+        target: page.files
+        function onReceiving(fileId, fraction) {
+            page.receivingOf = page.withEntry(page.receivingOf, fileId, fraction)
+        }
+        function onSending(fileId, fraction) {
+            page.sendingOf = page.withEntry(page.sendingOf, fileId, fraction)
+            // Пошла — значит больше не стоит.
+            if (page.stalledOf[fileId] !== undefined)
+                page.stalledOf = page.withEntry(page.stalledOf, fileId, "")
+        }
+        function onStalled(fileId, reason) {
+            page.stalledOf = page.withEntry(page.stalledOf, fileId, reason)
+        }
+        function onSaving(fileId, fraction) {
+            page.savingOf = page.withEntry(page.savingOf, fileId, fraction)
+        }
+        function onSaved(fileId, path, purpose) {
+            page.savingOf = page.withEntry(page.savingOf, fileId, 1)
+            if (purpose === "view") {
+                viewer.fileId = fileId
+                viewer.show(page.baseName(path).replace(/^[0-9a-f]+_/, ""), path)
+            } else if (purpose === "open") {
+                Qt.openUrlExternally("file://" + path)
+            } else if (page.showInFolder[fileId]) {
+                page.showInFolder = page.withEntry(page.showInFolder, fileId, false)
+                Qt.openUrlExternally("file://" + page.folderOf(path))
+            } else {
+                page.say(qsTr("Сохранено: %1").arg(path))
+            }
+        }
+        function onFailed(fileId, reason) {
+            page.savingOf = page.withEntry(page.savingOf, fileId, 1)
+            page.tell(reason !== "" ? reason : qsTr("Не удалось сохранить файл"))
+        }
+    }
     signal back()
     signal titleClicked()
     signal chatRequested(string chatId)
@@ -73,9 +169,16 @@ Page {
     }
 
     function tell(refusal) {
+        notice.color = Material.color(Material.Red)
         notice.text = refusal
         if (refusal !== "")
             noticeTimer.restart()
+    }
+    // То же место, но не отказ, а сообщение об исходе.
+    function say(text) {
+        notice.color = Material.accent
+        notice.text = text
+        noticeTimer.restart()
     }
     function dropDraft() {
         replyId = ""
@@ -84,6 +187,19 @@ Page {
     }
     function submit() {
         const text = input.text
+        if (pending.length > 0)
+            return previews.make(pending, made => {
+                const refusal = files.send(model.chatId, pending.join("\n"), made.join("\n"), text)
+                tell(refusal)
+                // Своё сообщение с файлом ядро событием не объявляет.
+                model.refresh()
+                if (refusal === "") {
+                    list.pinned = true
+                    pending = []
+                    dropDraft()
+                    input.clear()
+                }
+            })
         if (text.trim() === "")
             return
         const refusal = editId !== "" ? model.edit(editId, text) : model.send(text, replyId)
@@ -227,6 +343,7 @@ Page {
                 list.settling = true
                 settle.restart()
                 page.dropDraft()
+                page.pending = []
                 input.clear()
                 notice.text = ""
                 Qt.callLater(list.positionViewAtEnd)
@@ -464,14 +581,29 @@ Page {
                             }
                         }
 
-                        // Вложения пока только названы: работа с файлами впереди.
-                        Label {
-                            Layout.fillWidth: true
-                            visible: row.files !== ""
-                            text: row.files.split("\n").map(name => "📎 " + name).join("\n")
-                            textFormat: Text.PlainText
-                            wrapMode: Text.WrapAnywhere
-                            font.pixelSize: 14
+                        Repeater {
+                            model: row.files === "" ? [] : row.files.split("\n")
+
+                            delegate: Attachment {
+                                required property string modelData
+
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 220
+                                fields: modelData.split("\t")
+                                files: page.files
+                                receivingOf: page.receivingOf
+                                sendingOf: page.sendingOf
+                                stalledOf: page.stalledOf
+                                savingOf: page.savingOf
+                                onOpenRequested: (fileId, name) => page.openFile(fileId, name)
+                                onSaveRequested: (fileId, name) => page.saveFile(fileId, name)
+                                // Принятие и отказ меняют запись о файле,
+                                // а события об этом ядро не шлёт.
+                                onRefused: reason => {
+                                    page.tell(reason)
+                                    page.model.refresh()
+                                }
+                            }
                         }
 
                         // Разметку пишет наш разбор (см. markup.rs): чужой
@@ -546,6 +678,123 @@ Page {
                 }
             }
         }
+    }
+
+    DropArea {
+        id: drop
+
+        anchors.fill: parent
+        enabled: page.open && page.writable
+        keys: ["text/uri-list"]
+        onDropped: event => {
+            if (event.hasUrls)
+                page.attach(event.urls.filter(url => String(url).startsWith("file:")))
+        }
+
+        Rectangle {
+            anchors.fill: parent
+            visible: drop.containsDrag
+            color: Qt.alpha(Material.background, 0.85)
+            border.width: 2
+            border.color: Material.accent
+
+            Label {
+                anchors.centerIn: parent
+                text: qsTr("Отпустите, чтобы прикрепить")
+                font.pixelSize: 18
+            }
+        }
+    }
+
+    // Превью картинок перед отправкой: уменьшенная копия во временном
+    // файле, по одной за раз. Не картинке превью не делается.
+    Item {
+        id: previews
+
+        property var paths: []
+        property var made: []
+        property var done: null
+        property int attempt: 0
+        // Не уложилась в предел ядра — пробуем мельче.
+        readonly property var sides: [320, 200, 128]
+
+        function make(paths, done) {
+            previews.paths = paths
+            previews.made = []
+            previews.done = done
+            next()
+        }
+        function next() {
+            if (made.length >= paths.length) {
+                loader.source = ""
+                return done(made)
+            }
+            const path = paths[made.length]
+            if (!page.files.isImage(page.baseName(path)))
+                return push("")
+            attempt = 0
+            loader.source = ""
+            loader.source = path
+        }
+        function push(preview) {
+            made = made.concat([preview])
+            Qt.callLater(next)
+        }
+        function grab() {
+            const side = sides[attempt]
+            const ratio = Math.min(1, side / Math.max(loader.implicitWidth, loader.implicitHeight))
+            const size = Qt.size(Math.max(1, Math.round(loader.implicitWidth * ratio)),
+                Math.max(1, Math.round(loader.implicitHeight * ratio)))
+            loader.grabToImage(result => {
+                const target = Session.tempFile("preview-" + made.length + ".jpg")
+                if (!result.saveToFile(target))
+                    return push("")
+                if (page.files.sizeOf(target) > page.files.maxPreviewBytes && attempt + 1 < sides.length) {
+                    attempt++
+                    return grab()
+                }
+                push(target)
+            }, size)
+        }
+
+        // За краем окна, но в сцене: невидимое снять нельзя.
+        x: -10000
+        width: loader.width
+        height: loader.height
+
+        Image {
+            id: loader
+
+            sourceSize.width: 640
+            sourceSize.height: 640
+            fillMode: Image.PreserveAspectFit
+            autoTransform: true
+            asynchronous: true
+            cache: false
+            onStatusChanged: {
+                if (source == "")
+                    return
+                if (status === Image.Ready)
+                    previews.grab()
+                else if (status === Image.Error)
+                    previews.push("")
+            }
+        }
+    }
+
+    MediaViewer {
+        id: viewer
+
+        property string fileId: ""
+        onSaveRequested: page.saveFile(fileId, name)
+    }
+
+    FileDialog {
+        id: attachDialog
+
+        title: qsTr("Прикрепить файлы")
+        fileMode: FileDialog.OpenFiles
+        onAccepted: page.attach(selectedFiles)
     }
 
     RoundButton {
@@ -826,7 +1075,6 @@ Page {
                 Layout.rightMargin: 12
                 visible: text !== ""
                 wrapMode: Text.Wrap
-                color: Material.color(Material.Red)
             }
 
             // Что сейчас делает поле: отвечает или правит.
@@ -876,6 +1124,56 @@ Page {
                 }
             }
 
+            // Приложенное к ещё не отправленному сообщению.
+            Flow {
+                Layout.fillWidth: true
+                Layout.leftMargin: 12
+                Layout.rightMargin: 12
+                visible: page.pending.length > 0
+                spacing: 6
+
+                Repeater {
+                    model: page.pending
+
+                    delegate: Rectangle {
+                        id: chip
+
+                        required property string modelData
+                        required property int index
+
+                        width: Math.min(chipRow.implicitWidth + 12, 260)
+                        height: 30
+                        radius: 15
+                        color: Qt.alpha(Material.foreground, 0.1)
+
+                        RowLayout {
+                            id: chipRow
+
+                            anchors.fill: parent
+                            anchors.leftMargin: 10
+                            anchors.rightMargin: 2
+                            spacing: 2
+
+                            Label {
+                                Layout.fillWidth: true
+                                text: page.baseName(chip.modelData)
+                                textFormat: Text.PlainText
+                                font.pixelSize: 13
+                                elide: Text.ElideMiddle
+                            }
+                            ToolButton {
+                                Layout.preferredWidth: 26
+                                Layout.preferredHeight: 26
+                                text: "✕"
+                                font.pixelSize: 11
+                                focusPolicy: Qt.NoFocus
+                                onClicked: page.pending = page.pending.filter((path, at) => at !== chip.index)
+                            }
+                        }
+                    }
+                }
+            }
+
             Label {
                 Layout.fillWidth: true
                 Layout.margins: 12
@@ -890,6 +1188,16 @@ Page {
                 Layout.rightMargin: 4
                 visible: page.writable
 
+                ToolButton {
+                    text: "📎"
+                    font.pixelSize: 18
+                    focusPolicy: Qt.NoFocus
+                    // Правка меняет текст, а не вложения.
+                    enabled: page.editId === ""
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Прикрепить файлы")
+                    onClicked: attachDialog.open()
+                }
                 TextArea {
                     id: input
 
@@ -926,7 +1234,7 @@ Page {
                     text: page.editId !== "" ? "✓" : "➤"
                     font.pixelSize: 20
                     focusPolicy: Qt.NoFocus
-                    enabled: input.text.trim() !== ""
+                    enabled: input.text.trim() !== "" || page.pending.length > 0
                     onClicked: page.submit()
                 }
             }
