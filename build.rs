@@ -28,10 +28,12 @@ fn main() {
                 "qml/MediaViewer.qml",
                 "qml/Player.qml",
                 "qml/VideoViewer.qml",
+                "qml/Tray.qml",
             ]),
     )
     .qt_module("Quick")
     .qt_module("QuickControls2")
-    .files(["src/models.rs", "src/session.rs", "src/cards.rs", "src/transports.rs", "src/mesh.rs", "src/files.rs", "src/voice.rs"])
+    .files(["src/models.rs", "src/session.rs", "src/cards.rs", "src/transports.rs", "src/mesh.rs", "src/files.rs", "src/voice.rs", "src/notify.rs"])
+    .qrc_resources(["assets/icon.png"])
     .build();
 }

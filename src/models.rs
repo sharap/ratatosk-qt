@@ -115,6 +115,12 @@ pub mod qobject {
         #[qinvokable]
         fn refresh(self: Pin<&mut ChatListModel>);
 
+        /// Пора сказать уведомлением: ключ (одно уведомление на ключ),
+        /// чат, заголовок и текст. Что показывать, решено здесь — с учётом
+        /// настроек «имя отправителя» и «текст сообщения».
+        #[qsignal]
+        fn announce(self: Pin<&mut ChatListModel>, key: QString, chat_id: QString, title: QString, body: QString);
+
         /// Какой чат сейчас виден человеку: его непрочитанное обнуляется
         /// и больше не копится. Пустая строка — никакой.
         #[qinvokable]
@@ -291,7 +297,7 @@ use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{QByteArray, QHash, QHashPair_i32_QByteArray, QModelIndex, QString, QVariant, QVector};
 use ratatosk_ffi::{FfiAccount, FfiDeliveryStatus, FfiEvent, FfiMessage, RatatoskClient};
 
-use crate::{account, avatars, markup, voice};
+use crate::{account, avatars, markup, prefs, voice};
 
 /// `Qt::UserRole`: роли модели начинаются с него.
 const USER_ROLE: i32 = 0x0100;
@@ -465,6 +471,8 @@ pub struct ChatListModelRust {
     /// что человек прочитал, знает только окно.
     unread: HashMap<String, u32>,
     active: String,
+    /// О чём уже сказали уведомлением: события ядра могут прийти повторно.
+    announced: std::collections::HashSet<String>,
 }
 
 fn load_chats() -> Vec<ChatRow> {
@@ -528,6 +536,13 @@ impl cxx_qt::Initialize for qobject::ChatListModel {
                     let (chat, msg_id) = (account::to_hex(chat_id), msg_id.clone());
                     qt_thread.queue(move |model| model.arrived(chat, msg_id)).is_ok()
                 }
+                FfiEvent::ReactionChanged { chat_id, msg_id, author_ik } => {
+                    let (chat, msg_id, author) = (account::to_hex(chat_id), msg_id.clone(), author_ik.clone());
+                    qt_thread.queue(move |mut model| {
+                        model.as_mut().reacted(chat, msg_id, author);
+                        model.refresh();
+                    }).is_ok()
+                }
                 _ => qt_thread.queue(|model| model.refresh()).is_ok(),
             }
         });
@@ -541,6 +556,7 @@ impl qobject::ChatListModel {
         if account::core().is_none() {
             self.as_mut().rust_mut().unread.clear();
             self.as_mut().rust_mut().active.clear();
+            self.as_mut().rust_mut().announced.clear();
         }
         // Сброс целиком: список короткий, а выбранный чат окно помнит само.
         unsafe {
@@ -553,13 +569,123 @@ impl qobject::ChatListModel {
     /// Пришло сообщение: чужое в чате, которого человек сейчас не видит, —
     /// непрочитанное.
     fn arrived(mut self: Pin<&mut Self>, chat: String, msg_id: Vec<u8>) {
-        let foreign = account::core()
-            .and_then(|core| core.client.message(msg_id).ok().flatten())
-            .is_some_and(|message| !message.mine);
+        let message = account::core().and_then(|core| core.client.message(msg_id.clone()).ok().flatten());
+        let foreign = message.as_ref().is_some_and(|message| !message.mine);
+        // Молчим, только когда человек и так это видит: окно в фокусе
+        // и открыт именно этот чат.
         if foreign && self.active != chat {
-            *self.as_mut().rust_mut().unread.entry(chat).or_insert(0) += 1;
+            let count = {
+                let mut this = self.as_mut().rust_mut();
+                let count = this.unread.entry(chat.clone()).or_insert(0);
+                *count += 1;
+                *count
+            };
+            if self.as_mut().first_time(format!("msg:{}", account::to_hex(&msg_id))) {
+                if let Some(message) = &message {
+                    self.as_mut().announce_message(&chat, message, count);
+                }
+            }
         }
         self.refresh();
+    }
+
+    fn first_time(mut self: Pin<&mut Self>, key: String) -> bool {
+        let mut this = self.as_mut().rust_mut();
+        // Память о сказанном не растёт без конца.
+        if this.announced.len() > 512 {
+            this.announced.clear();
+        }
+        this.announced.insert(key)
+    }
+
+    /// Показывать ли имя и текст — прямо из настроек аккаунта.
+    fn privacy() -> (bool, bool) {
+        let Some(core) = account::core() else { return (true, true) };
+        let on = |name: &str| prefs::get(&format!("{name}.{}", core.id)).as_deref() != Some("0");
+        (on("notify_name"), on("notify_text"))
+    }
+
+    /// Имя чата и группа ли это.
+    fn chat_title(chat: &str) -> (String, bool) {
+        let Some(core) = account::core() else { return (String::new(), false) };
+        let id = account::from_hex(chat).unwrap_or_default();
+        if let Some(group) = core.client.groups().unwrap_or_default().into_iter().find(|group| group.chat_id == id) {
+            return (group.title, true);
+        }
+        let contact = core.client.contacts().unwrap_or_default().into_iter().find(|contact| contact.chat_id == id);
+        (contact.map(|contact| contact.local_name.unwrap_or(contact.display_name)).unwrap_or_default(), false)
+    }
+
+    fn announce_message(self: Pin<&mut Self>, chat: &str, message: &FfiMessage, count: u32) {
+        let (show_name, show_text) = Self::privacy();
+        let (title, group) = Self::chat_title(chat);
+        let title = if show_name && !title.is_empty() { title } else { "Ratatosk".to_owned() };
+        let mut body = if show_text {
+            let line = quote_of(message).1;
+            // В группе без имени автора текст непонятно чей.
+            match &message.author {
+                Some(author) if group && show_name && !author.is_empty() => format!("{author}: {line}"),
+                _ => line,
+            }
+        } else {
+            "Новое сообщение".to_owned()
+        };
+        if count > 1 {
+            body = format!("{body}\n+{} ещё", count - 1);
+        }
+        self.announce(
+            QString::from(&format!("chat:{chat}")),
+            QString::from(chat),
+            QString::from(&title),
+            QString::from(&body),
+        );
+    }
+
+    /// Кто-то отреагировал. Событие одно на постановку и на снятие, смайлика
+    /// в нём нет — смотрим в само сообщение. Три отказа: чужое сообщение
+    /// (в группе это шум на каждый смайлик каждого), реакции автора нет
+    /// (её сняли), реакция своя.
+    fn reacted(mut self: Pin<&mut Self>, chat: String, msg_id: Vec<u8>, author: Vec<u8>) {
+        if self.active == chat {
+            return;
+        }
+        let Some(core) = account::core() else { return };
+        let Some(message) = core.client.message(msg_id.clone()).ok().flatten().filter(|message| message.mine) else {
+            return;
+        };
+        let Some(reaction) = message.reactions.iter().find(|reaction| reaction.author_ik == author && !reaction.mine)
+        else {
+            return;
+        };
+        let key = format!("reaction:{}:{}:{}", account::to_hex(&msg_id), account::to_hex(&author), reaction.emoji);
+        if !self.as_mut().first_time(key) {
+            return;
+        }
+        let (show_name, show_text) = Self::privacy();
+        let who = core
+            .client
+            .contacts()
+            .unwrap_or_default()
+            .into_iter()
+            .find(|contact| contact.peer_ik == author)
+            .map(|contact| contact.local_name.unwrap_or(contact.display_name));
+        let (chat_name, _) = Self::chat_title(&chat);
+        let title = match (show_name, who) {
+            (true, Some(who)) => who,
+            (true, None) if !chat_name.is_empty() => chat_name,
+            _ => "Ratatosk".to_owned(),
+        };
+        let body = if show_text {
+            format!("{} на: {}", reaction.emoji, quote_of(&message).1)
+        } else {
+            format!("Реакция {}", reaction.emoji)
+        };
+        self.announce(
+            QString::from(&format!("reaction:{chat}")),
+            QString::from(&chat),
+            QString::from(&title),
+            QString::from(&body),
+        );
     }
 
     pub fn set_active(mut self: Pin<&mut Self>, chat_id: &QString) {

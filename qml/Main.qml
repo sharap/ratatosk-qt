@@ -9,7 +9,6 @@ ApplicationWindow {
     width: Session.shotWidth > 0 ? Session.shotWidth : 960
     height: 640
     visible: true
-    title: "Ratatosk"
 
     Material.theme: Material.System
     Material.accent: themeColor
@@ -142,7 +141,65 @@ ApplicationWindow {
             chatPage.releaseMedia()
         }
     }
-    onClosing: chatPage.releaseMedia()
+    // Есть значок в трее — крестик прячет окно, а не закрывает приложение:
+    // иначе сообщения перестали бы приходить. Нет значка (телефон) —
+    // закрытие есть закрытие, вернуть спрятанное окно было бы нечем.
+    readonly property bool trayReady: trayLoader.item !== null && trayLoader.item.available
+    onClosing: close => {
+        if (trayReady && Session.shotPath === "" && !Session.bench) {
+            close.accepted = false
+            hide()
+        } else {
+            chatPage.releaseMedia()
+        }
+    }
+    function bringUp() {
+        show()
+        raise()
+        requestActivate()
+    }
+
+    Loader {
+        id: trayLoader
+
+        source: "Tray.qml"
+        onLoaded: {
+            item.windowVisible = Qt.binding(() => root.visible)
+            item.unread = Qt.binding(() => root.unreadTotal)
+        }
+    }
+    Connections {
+        target: trayLoader.item
+        function onToggleRequested() {
+            if (root.visible && root.active)
+                root.hide()
+            else
+                root.bringUp()
+        }
+        function onQuitRequested() {
+            Qt.quit()
+        }
+    }
+
+    // --- Уведомления ---------------------------------------------------------
+
+    Notifier {
+        id: notifier
+        onOpened: chatId => {
+            root.bringUp()
+            if (Session.ready && chatId !== "")
+                root.openChatPane(chatId)
+        }
+    }
+    property int unreadTotal: 0
+    function countUnread() {
+        let total = 0
+        const count = chats.rowCount(chats.index(-1, -1))
+        for (let at = 0; at < count; at++)
+            total += chats.data(chats.index(at, 0), Qt.UserRole + 5)
+        unreadTotal = total
+    }
+    title: unreadTotal > 0 ? "(" + unreadTotal + ") Ratatosk" : "Ratatosk"
 
     AccountListModel {
         id: accounts
@@ -154,6 +211,9 @@ ApplicationWindow {
             accounts.refresh()
         }
         function onReadyChanged() {
+            // Уведомления одного аккаунта другому не показываются.
+            if (!Session.ready)
+                notifier.dismissAll()
             root.creating = false
             root.section = "chats"
             root.show([])
@@ -174,7 +234,11 @@ ApplicationWindow {
 
     ChatListModel {
         id: chats
-        onModelReset: root.refreshOpenChat()
+        onModelReset: {
+            root.refreshOpenChat()
+            root.countUnread()
+        }
+        onAnnounce: (key, chatId, title, body) => notifier.show(key, chatId, title, body)
     }
     ContactListModel { id: contacts }
     Transports { id: transports }
@@ -187,7 +251,14 @@ ApplicationWindow {
     // Непрочитанное не копится в чате, который человек сейчас видит.
     readonly property string seenChat: Qt.application.state === Qt.ApplicationActive
         && chatOpen ? messages.chatId : ""
-    onSeenChatChanged: chats.setActive(seenChat)
+    onSeenChatChanged: {
+        chats.setActive(seenChat)
+        // Человек открыл этот чат — уведомления о нём больше не нужны.
+        if (seenChat !== "") {
+            notifier.dismiss("chat:" + seenChat)
+            notifier.dismiss("reaction:" + seenChat)
+        }
+    }
     MessageListModel { id: messages }
 
     // Проверка без экрана: открыть первый чат, снять окно в файл, выйти.

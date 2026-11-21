@@ -11,6 +11,8 @@ use ratatosk_ffi::{AccountRegistry, EventObserver, FfiAccount, FfiEvent, FfiTran
 
 pub struct Core {
     pub client: Arc<RatatoskClient>,
+    /// Идентификатор аккаунта в hex — им помечены его настройки.
+    pub id: String,
 }
 
 static REGISTRY: Mutex<Option<Result<Arc<AccountRegistry>, String>>> = Mutex::new(None);
@@ -99,7 +101,7 @@ pub fn open(id: &[u8], pin: Option<String>, display_name: String) -> Result<(), 
     }
     client.network_changed().map_err(|e| e.to_string())?;
     registry.set_foreground(Some(id.to_vec())).map_err(|e| e.to_string())?;
-    *CORE.lock().unwrap() = Some(Arc::new(Core { client }));
+    *CORE.lock().unwrap() = Some(Arc::new(Core { client, id: to_hex(id) }));
     Ok(())
 }
 

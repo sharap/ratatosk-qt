@@ -7,6 +7,7 @@ mod files;
 mod markup;
 mod mesh;
 mod models;
+mod notify;
 mod osk;
 mod prefs;
 mod seed;
@@ -57,5 +58,6 @@ fn main() {
 
     // Движок уходит раньше ядра: его объекты ещё держат подписки.
     drop(engine);
+    notify::shutdown();
     account::shutdown();
 }
