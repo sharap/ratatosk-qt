@@ -13,6 +13,8 @@ ApplicationWindow {
 
     Material.theme: Material.System
     Material.accent: themeColor
+    // Заголовки окон красит основной цвет темы, а не акцент.
+    Material.primary: themeColor
 
     // Цвет темы: выбор человека из настроек, а без него — бирюзовый.
     readonly property var themeColors: [

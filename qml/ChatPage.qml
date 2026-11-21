@@ -150,6 +150,7 @@ Page {
 
                     Avatar {
                         size: 34
+                    backdrop: Qt.darker(Material.primary, 1.35)
                         source: page.avatar
                         name: page.title
                         group: page.group

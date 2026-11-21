@@ -11,6 +11,9 @@ Item {
     property string name: ""
     property bool group: false
     property int size: 44
+    // Подложка под букву. На заголовке окна цвет темы слился бы с фоном —
+    // там её задают темнее.
+    property color backdrop: Material.accent
     readonly property real radius: group ? size * 0.27 : size / 2
     readonly property bool pictured: source !== "" && picture.status === Image.Ready
 
@@ -21,7 +24,7 @@ Item {
         anchors.fill: parent
         visible: !avatar.pictured
         radius: avatar.radius
-        color: Material.accent
+        color: avatar.backdrop
 
         Label {
             anchors.centerIn: parent

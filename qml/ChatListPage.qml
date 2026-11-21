@@ -32,10 +32,20 @@ Page {
                 ToolTip.text: qsTr("Профиль")
                 onClicked: page.profileRequested()
 
-                contentItem: Avatar {
-                    size: 30
-                    source: Session.avatar
-                    name: Session.displayName
+                // Кнопка растягивает своё содержимое, а лицу нужен свой размер.
+                contentItem: Item {
+                    implicitWidth: 30
+                    implicitHeight: 30
+
+                    Avatar {
+                        anchors.centerIn: parent
+                        width: 30
+                        height: 30
+                        size: 30
+                        backdrop: Qt.darker(Material.primary, 1.35)
+                        source: Session.avatar
+                        name: Session.displayName
+                    }
                 }
             }
             ToolButton {
