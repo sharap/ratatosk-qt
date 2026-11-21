@@ -337,6 +337,7 @@ ApplicationWindow {
         visible: root.entry === "create"
         canCancel: root.accountCount > 0
         onCancelled: root.creating = false
+        onRestoreRequested: backupFlow.startRestore()
     }
     UnlockPage {
         id: unlockPage
@@ -349,6 +350,7 @@ ApplicationWindow {
         visible: root.entry === "accounts"
         model: accounts
         onCreateRequested: root.creating = true
+        onRestoreRequested: backupFlow.startRestore()
     }
 
     RowLayout {
@@ -477,11 +479,22 @@ ApplicationWindow {
                 mesh: mesh
                 nostr: nostr
                 files: files
+                onExportRequested: backupFlow.startExport()
+                onMergeRequested: backupFlow.startMerge()
                 themeColors: root.themeColors
                 showBack: !root.wide
                 onBack: root.back()
             }
         }
+    }
+
+    Backup {
+        id: backup
+        onAccountsChanged: accounts.refresh()
+    }
+    BackupFlow {
+        id: backupFlow
+        backup: backup
     }
 
     AddContactDialog { id: addContact }

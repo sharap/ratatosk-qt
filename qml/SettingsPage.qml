@@ -12,6 +12,8 @@ DetailPage {
     required property Mesh mesh
     required property Nostr nostr
     required property Files files
+    signal exportRequested()
+    signal mergeRequested()
     // Цвета темы на выбор: имя для настройки и сам цвет.
     required property var themeColors
 
@@ -669,6 +671,35 @@ DetailPage {
                     onTapped: Session.setPref("theme_color", swatch.modelData.name)
                 }
             }
+        }
+    }
+
+    // --- Резервная копия -----------------------------------------------------------
+
+    Section { text: qsTr("Резервная копия") }
+
+    Label {
+        Layout.fillWidth: true
+        text: qsTr("Единственный способ перенести переписку на другое устройство: синхронизации и облака нет.")
+        opacity: 0.7
+        font.pixelSize: 12
+        wrapMode: Text.Wrap
+    }
+    RowLayout {
+        Layout.fillWidth: true
+        spacing: 8
+
+        Button {
+            Layout.fillWidth: true
+            flat: true
+            text: qsTr("Сохранить архив")
+            onClicked: page.exportRequested()
+        }
+        Button {
+            Layout.fillWidth: true
+            flat: true
+            text: qsTr("Добавить контакты из архива")
+            onClicked: page.mergeRequested()
         }
     }
 

@@ -9,6 +9,7 @@ EntryPage {
 
     property alias model: rows.model
     signal createRequested()
+    signal restoreRequested()
 
     heading: qsTr("Выберите аккаунт")
 
@@ -100,6 +101,14 @@ EntryPage {
             text: qsTr("Новый аккаунт")
             onClicked: page.createRequested()
         }
+    }
+
+    Button {
+        Layout.alignment: Qt.AlignHCenter
+        flat: true
+        enabled: !Session.opening
+        text: qsTr("Восстановить из архива")
+        onClicked: page.restoreRequested()
     }
 
     Dialog {

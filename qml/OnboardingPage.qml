@@ -10,6 +10,7 @@ EntryPage {
 
     property bool canCancel: false
     signal cancelled()
+    signal restoreRequested()
 
     readonly property bool filled: label.text.trim() !== "" && name.text.trim() !== ""
 
@@ -91,6 +92,14 @@ EntryPage {
             text: qsTr("Создать профиль")
             onClicked: page.submit()
         }
+    }
+
+    Button {
+        Layout.alignment: Qt.AlignHCenter
+        flat: true
+        enabled: !Session.opening
+        text: qsTr("Восстановить из архива")
+        onClicked: page.restoreRequested()
     }
 
     Label {

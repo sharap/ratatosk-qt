@@ -3,6 +3,7 @@
 mod account;
 mod app;
 mod avatars;
+mod backup;
 mod cards;
 mod files;
 mod markup;
