@@ -783,17 +783,23 @@ DetailPage {
         name: qsTr("Фон переписки")
         hint: chosen === "" ? qsTr("Без картинки")
             : decodeURIComponent(chosen.substring(chosen.lastIndexOf("/") + 1))
+    }
+    // Кнопки своей строкой: рядом с названием на узком экране им двоим
+    // места нет — они наезжали друг на друга.
+    Flow {
+        Layout.fillWidth: true
+        spacing: 8
 
         Button {
             flat: true
-            visible: backdropRow.chosen !== ""
-            text: qsTr("Убрать")
-            onClicked: Session.setPref("chat_bg", "")
+            text: qsTr("Выбрать картинку")
+            onClicked: backdropDialog.open()
         }
         Button {
             flat: true
-            text: qsTr("Выбрать")
-            onClicked: backdropDialog.open()
+            visible: backdropRow.chosen !== ""
+            text: qsTr("Убрать фон")
+            onClicked: Session.setPref("chat_bg", "")
         }
     }
     ColumnLayout {

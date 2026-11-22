@@ -156,20 +156,33 @@ Dialog {
                 Note {
                     opacity: 1
                     visible: dialog.stage === "pick"
-                    text: dialog.nearby.home === ""
-                        ? qsTr("Система не называет страну — выберите область и страну сами.")
-                        : dialog.nearby.countries !== ""
-                            ? qsTr("Узлов в вашей стране нет. Вот страны поближе:")
-                            : qsTr("Узлов в вашей стране нет, а перечень стран не приехал: назовите страну сами.")
+                    text: dialog.nearby.peersRegion === ""
+                        ? qsTr("Система не называет страну — выберите область, затем страну.")
+                        : qsTr("Выберите страну области %1:").arg(dialog.nearby.peersRegion)
+                }
+                // Перечень не приехал или страны нет в списке — слова оттуда.
+                Note {
+                    visible: dialog.stage === "pick" && dialog.nearby.countriesNote !== ""
+                    text: dialog.nearby.countriesNote
+                    color: Material.color(Material.Orange)
+                    opacity: 1
                 }
                 ComboBox {
                     id: regionBox
 
                     Layout.fillWidth: true
-                    model: dialog.nearby.regions.split("\n").filter(line => line !== "")
+                    // Первой строкой — приглашение: иначе первая область
+                    // выглядела бы выбранной, а стран под ней нет.
+                    readonly property var names: dialog.nearby.regions.split("\n").filter(line => line !== "")
+                    readonly property string region: currentIndex > 0 ? currentText : ""
+
+                    model: [qsTr("Область…")].concat(names)
                     // Область, в которой уже искали, — выбрана.
-                    onModelChanged: currentIndex = Math.max(0, model.indexOf(dialog.nearby.peersRegion))
-                    onActivated: dialog.nearby.listCountries(currentText)
+                    currentIndex: Math.max(0, names.indexOf(dialog.nearby.peersRegion) + 1)
+                    onActivated: {
+                        if (region !== "")
+                            dialog.nearby.listCountries(region)
+                    }
                 }
                 Flow {
                     Layout.fillWidth: true
@@ -184,27 +197,63 @@ Dialog {
                             flat: true
                             padding: 6
                             text: modelData
-                            onClicked: dialog.nearby.lookIn(regionBox.currentText, modelData)
+                            onClicked: dialog.nearby.lookIn(dialog.nearby.peersRegion, modelData)
                         }
                     }
                 }
                 RowLayout {
                     Layout.fillWidth: true
+                    visible: dialog.nearby.peersRegion !== ""
                     spacing: 8
 
                     TextField {
                         id: countryField
 
                         Layout.fillWidth: true
-                        placeholderText: qsTr("Страна, как в списке: germany")
+                        placeholderText: qsTr("Или имя страны: germany")
                         inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
-                        onAccepted: if (text.trim() !== "") dialog.nearby.lookIn(regionBox.currentText, text)
+                        onAccepted: if (text.trim() !== "") dialog.nearby.lookIn(dialog.nearby.peersRegion, text)
                     }
                     Button {
                         flat: true
                         enabled: countryField.text.trim() !== ""
                         text: qsTr("Принести")
-                        onClicked: dialog.nearby.lookIn(regionBox.currentText, countryField.text)
+                        onClicked: dialog.nearby.lookIn(dialog.nearby.peersRegion, countryField.text)
+                    }
+                }
+            }
+
+            // --- Реле: не нашлось — область называет человек -------------------
+            ColumnLayout {
+                Layout.fillWidth: true
+                visible: !dialog.peers && dialog.stage === "refused"
+                spacing: 6
+
+                Note {
+                    opacity: 1
+                    text: qsTr("Можно поискать в другой части света: страна берётся из языка системы и может не совпадать с тем, где вы сейчас.")
+                }
+                Flow {
+                    Layout.fillWidth: true
+                    spacing: 4
+
+                    Repeater {
+                        model: dialog.nearby.regions.split("\n").filter(line => line !== "")
+
+                        delegate: Button {
+                            required property string modelData
+
+                            flat: true
+                            padding: 6
+                            text: modelData
+                            onClicked: dialog.nearby.lookRelaysIn(modelData)
+                        }
+                    }
+                    Button {
+                        flat: true
+                        padding: 6
+                        text: qsTr("где угодно")
+                        onClicked: dialog.nearby.lookRelaysIn("")
                     }
                 }
             }

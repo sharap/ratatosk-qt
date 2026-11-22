@@ -34,6 +34,10 @@ pub mod qobject {
         // Области источника и страны выбранной области — для выбора руками.
         #[qproperty(QString, regions)]
         #[qproperty(QString, countries)]
+        // Что сказать над перечнем стран: перечень не приехал (тогда
+        // в `countries` — страны области из нашей таблицы имён, догадкой)
+        // или названной страны в списке нет. Пусто — сказать нечего.
+        #[qproperty(QString, countries_note, cxx_name = "countriesNote")]
         // Реле: idle, looking, wider (в своих краях не нашлось — ищем где
         // угодно), found, refused.
         #[qproperty(QString, relays_state, cxx_name = "relaysState")]
@@ -65,6 +69,11 @@ pub mod qobject {
         #[cxx_name = "lookRelays"]
         fn look_relays(self: Pin<&mut Nearby>);
 
+        /// Ищет реле в области, названной человеком; пустая — где угодно.
+        #[qinvokable]
+        #[cxx_name = "lookRelaysIn"]
+        fn look_relays_in(self: Pin<&mut Nearby>, region: &QString);
+
         /// Забыть принесённое: настройкой оно не стало.
         #[qinvokable]
         fn forget(self: Pin<&mut Nearby>);
@@ -92,6 +101,7 @@ pub struct NearbyRust {
     peers_refusal: QString,
     regions: QString,
     countries: QString,
+    countries_note: QString,
     relays_state: QString,
     relays_found: QString,
     relays_refusal: QString,
@@ -114,6 +124,7 @@ impl Default for NearbyRust {
             peers_refusal: QString::default(),
             regions: QString::default(),
             countries: QString::default(),
+            countries_note: QString::default(),
             relays_state: QString::from("idle"),
             relays_found: QString::default(),
             relays_refusal: QString::default(),
@@ -128,14 +139,19 @@ impl cxx_qt::Initialize for qobject::Nearby {
     fn initialize(mut self: Pin<&mut Self>) {
         self.as_mut().set_home(QString::from(&country_code().unwrap_or_default()));
         self.as_mut().set_relay_notice(QString::from(&ratatosk_ffi::relay_source_notice()));
+        // Области — из своей таблицы: она же ведёт от страны к области,
+        // и нужна до всякого похода (и узлам, и реле).
+        let regions: Vec<&str> = REGIONS.iter().map(|(region, _)| *region).collect();
+        self.as_mut().set_regions(QString::from(&regions.join("\n")));
     }
 }
 
 /// Что принёс поход за узлами.
 enum Peers {
     Found { region: String, country: String, all: Vec<String> },
-    /// Страна не та или не названа: выбирать человеку.
-    Pick { region: String, countries: Vec<String> },
+    /// Страна не та или не названа: выбирать человеку. `note` — почему
+    /// перечень не настоящий (слова ядра), пусто — настоящий.
+    Pick { region: String, countries: Vec<String>, note: String },
     Refused(String),
 }
 
@@ -148,12 +164,10 @@ impl qobject::Nearby {
         let Some(core) = account::core() else {
             return self.show_peers(Peers::Refused(CLOSED.to_owned()));
         };
-        let regions = core.client.ygg_peer_regions();
-        self.as_mut().set_regions(QString::from(&regions.join("\n")));
         let Some((code, region)) = code.and_then(|code| region_of(&code).map(|region| (code, region.to_owned())))
         else {
             // Страну система не называет: область и страну выберет человек.
-            return self.show_peers(Peers::Pick { region: String::new(), countries: Vec::new() });
+            return self.show_peers(Peers::Pick { region: String::new(), countries: Vec::new(), note: String::new() });
         };
         let guess = country_file(&code);
         self.ask_peers(move |client| look(client, &region, guess.as_deref()));
@@ -162,14 +176,21 @@ impl qobject::Nearby {
     pub fn look_in(self: Pin<&mut Self>, region: &QString, country: &QString) {
         let (region, country) = (region.to_string(), country.to_string().trim().to_lowercase());
         self.ask_peers(move |client| {
-            peers_of(client, &region, &country)
-                .unwrap_or(Peers::Pick { region: region.clone(), countries: countries_of(client, &region) })
+            peers_of(client, &region, &country).unwrap_or_else(|| {
+                // Промах по имени не должен выглядеть тишиной.
+                let mut offer = pick(client, &region);
+                if let Peers::Pick { note, .. } = &mut offer {
+                    let missing = format!("Узлов для «{country}» в списке нет — выберите другую страну.");
+                    *note = if note.is_empty() { missing } else { format!("{missing} {note}") };
+                }
+                offer
+            })
         });
     }
 
     pub fn list_countries(self: Pin<&mut Self>, region: &QString) {
         let region = region.to_string();
-        self.ask_peers(move |client| Peers::Pick { countries: countries_of(client, &region), region });
+        self.ask_peers(move |client| pick(client, &region));
     }
 
     /// Поход на своём потоке: вызов ядра блокирующий, до десятков секунд.
@@ -202,9 +223,10 @@ impl qobject::Nearby {
                 self.as_mut().set_peers_picked(QString::from(&picked.join("\n")));
                 self.as_mut().set_peers_state(QString::from("found"));
             }
-            Peers::Pick { region, countries } => {
+            Peers::Pick { region, countries, note } => {
                 self.as_mut().set_peers_region(QString::from(&region));
                 self.as_mut().set_countries(QString::from(&countries.join("\n")));
+                self.as_mut().set_countries_note(QString::from(&note));
                 self.as_mut().set_peers_state(QString::from("pick"));
             }
             Peers::Refused(text) => {
@@ -214,7 +236,19 @@ impl qobject::Nearby {
         }
     }
 
-    pub fn look_relays(mut self: Pin<&mut Self>) {
+    pub fn look_relays(self: Pin<&mut Self>) {
+        // Без страны искать «поближе» не у кого — сразу где угодно:
+        // порядок всё равно расставит замер с этого устройства.
+        let near = country_code().map(|code| nearby_countries(&code)).unwrap_or_default();
+        self.ask_relays_near(near, true);
+    }
+
+    pub fn look_relays_in(self: Pin<&mut Self>, region: &QString) {
+        // Область назвал человек: шире неё сами не ищем.
+        self.ask_relays_near(region_countries(&region.to_string()), false);
+    }
+
+    fn ask_relays_near(mut self: Pin<&mut Self>, near: Vec<String>, widen: bool) {
         let Some(core) = account::core() else {
             self.as_mut().set_relays_refusal(QString::from(CLOSED));
             return self.set_relays_state(QString::from("refused"));
@@ -224,14 +258,11 @@ impl qobject::Nearby {
         self.as_mut().set_relays_state(QString::from("looking"));
         let qt_thread = self.qt_thread();
         let client = core.client.clone();
-        // Без страны искать «поближе» не у кого — сразу где угодно:
-        // порядок всё равно расставит замер с этого устройства.
-        let near = country_code().map(|code| nearby_countries(&code)).unwrap_or_default();
         std::thread::spawn(move || {
             let mut found = ask_relays(&client, near.clone());
             // Одного реле мало: несколько называют, чтобы делить след,
             // и одно этого не делает. Страна без годных реле — обычное дело.
-            if !near.is_empty() && found.as_ref().map_or(true, |relays| relays.len() < 2) {
+            if widen && !near.is_empty() && found.as_ref().map_or(true, |relays| relays.len() < 2) {
                 let _ = qt_thread.queue(move |nearby| {
                     if nearby.relays_ask == ask {
                         nearby.set_relays_state(QString::from("wider"));
@@ -303,6 +334,34 @@ fn countries_of(client: &RatatoskClient, region: &str) -> Vec<String> {
     client.ygg_peer_countries(region.to_owned()).unwrap_or_default()
 }
 
+/// Выбор страны руками. Перечень не приехал — показываем страны области
+/// из своей таблицы имён и говорим, что это догадка: без этого человек
+/// с отказом источника (через Tor он обычен) остаётся перед пустым окном.
+fn pick(client: &RatatoskClient, region: &str) -> Peers {
+    match client.ygg_peer_countries(region.to_owned()) {
+        Ok(countries) if !countries.is_empty() => {
+            Peers::Pick { region: region.to_owned(), countries, note: String::new() }
+        }
+        answer => {
+            let why = match answer {
+                Err(RatatoskError::PeerList { reason }) => ratatosk_ffi::peer_list_refusal_text(reason),
+                Err(other) => other.to_string(),
+                Ok(_) => ratatosk_ffi::peer_list_refusal_text(FfiPeerListRefusal::FormatChanged),
+            };
+            let countries = known_countries(region);
+            let note = if countries.is_empty() {
+                why
+            } else {
+                format!(
+                    "Настоящий перечень стран не приехал: {why} Ниже — страны области, как они обычно \
+                     называются в списке; узлы есть не в каждой."
+                )
+            };
+            Peers::Pick { region: region.to_owned(), countries, note }
+        }
+    }
+}
+
 /// Сначала перечень стран, потом список найденной: перечнем **сверяется**
 /// догадка об имени страны. Имена расходятся, и промах по имени выглядел
 /// бы как «узлов в вашей стране нет».
@@ -313,10 +372,16 @@ fn look(client: &RatatoskClient, region: &str, guess: Option<&str>) -> Peers {
         Some(guess) if countries.is_empty() => Some(guess.to_owned()),
         Some(guess) => match_country(guess, &countries),
     };
-    let pick = |countries| Peers::Pick { region: region.to_owned(), countries };
+    let offer = |countries: Vec<String>| {
+        if countries.is_empty() {
+            pick(client, region)
+        } else {
+            Peers::Pick { region: region.to_owned(), countries, note: String::new() }
+        }
+    };
     match country {
-        Some(country) => peers_of(client, region, &country).unwrap_or_else(|| pick(countries)),
-        None => pick(countries),
+        Some(country) => peers_of(client, region, &country).unwrap_or_else(|| offer(countries)),
+        None => offer(countries),
     }
 }
 
@@ -401,6 +466,22 @@ fn code_of_locale(locale: &str) -> Option<String> {
 
 fn region_of(code: &str) -> Option<&'static str> {
     REGIONS.iter().find(|(_, codes)| codes.split(' ').any(|known| known == code)).map(|(region, _)| *region)
+}
+
+/// Коды стран области.
+fn region_countries(region: &str) -> Vec<String> {
+    REGIONS
+        .iter()
+        .find(|(name, _)| *name == region)
+        .map(|(_, codes)| codes.split(' ').map(str::to_owned).collect())
+        .unwrap_or_default()
+}
+
+/// Страны области, чьи имена файлов мы знаем, — запасной перечень.
+fn known_countries(region: &str) -> Vec<String> {
+    let mut names: Vec<String> = region_countries(region).iter().filter_map(|code| country_file(code)).collect();
+    names.sort();
+    names
 }
 
 fn country_file(code: &str) -> Option<String> {
@@ -538,6 +619,16 @@ mod tests {
         );
         assert_eq!(owner_of("tcp://203.0.113.7:9001").as_deref(), Some("203.0.113.7"));
         assert_eq!(owner_of("tls://[2001:db8::1]:9001").as_deref(), Some("2001:db8::1"));
+    }
+
+    #[test]
+    fn fallback_countries_belong_to_the_region() {
+        let europe = known_countries("europe");
+        assert!(europe.contains(&"germany".to_owned()) && europe.contains(&"russia".to_owned()));
+        assert!(!europe.contains(&"japan".to_owned()));
+        assert!(europe.windows(2).all(|pair| pair[0] < pair[1]), "по алфавиту");
+        assert!(known_countries("нет такой").is_empty());
+        assert!(region_countries("asia").contains(&"KR".to_owned()));
     }
 
     #[test]
