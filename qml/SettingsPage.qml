@@ -1103,6 +1103,7 @@ DetailPage {
         id: mail
 
         transports: page.transports
+        nearby: nearby
         onRefused: reason => page.tell(reason)
     }
 }

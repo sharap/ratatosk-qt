@@ -47,7 +47,26 @@ pub mod qobject {
         #[qproperty(QString, relays_refusal, cxx_name = "relaysRefusal")]
         // Чем платят за поход за реле — слова ядра, показать до нажатия.
         #[qproperty(QString, relay_notice, cxx_name = "relayNotice")]
+        // Серверы chatmail: idle, looking, found, refused.
+        #[qproperty(QString, servers_state, cxx_name = "serversState")]
+        // «имя, табуляция, ссылка для заведения ящика, табуляция, пояснение
+        // составителей перечня (чужой текст)», по одному на строку,
+        // в порядке источника.
+        #[qproperty(QString, servers_found, cxx_name = "serversFound")]
+        #[qproperty(QString, servers_refusal, cxx_name = "serversRefusal")]
+        // Чем платят за поход за перечнем — слова ядра, показать до нажатия.
+        #[qproperty(QString, server_notice, cxx_name = "serverNotice")]
         type Nearby = super::NearbyRust;
+
+        /// Приносит публичный перечень chatmail-серверов.
+        #[qinvokable]
+        #[cxx_name = "lookServers"]
+        fn look_servers(self: Pin<&mut Nearby>);
+
+        /// Забыть принесённый перечень серверов.
+        #[qinvokable]
+        #[cxx_name = "forgetServers"]
+        fn forget_servers(self: Pin<&mut Nearby>);
 
         /// Ищет узлы меша в стране из настроек системы.
         #[qinvokable]
@@ -106,6 +125,11 @@ pub struct NearbyRust {
     relays_found: QString,
     relays_refusal: QString,
     relay_notice: QString,
+    servers_state: QString,
+    servers_found: QString,
+    servers_refusal: QString,
+    server_notice: QString,
+    servers_ask: u32,
     /// Номер последней просьбы. Поход идёт до минуты, и человек успевает
     /// попросить другое: ответ на прежнюю просьбу не должен лечь поверх.
     peers_ask: u32,
@@ -129,6 +153,11 @@ impl Default for NearbyRust {
             relays_found: QString::default(),
             relays_refusal: QString::default(),
             relay_notice: QString::default(),
+            servers_state: QString::from("idle"),
+            servers_found: QString::default(),
+            servers_refusal: QString::default(),
+            server_notice: QString::default(),
+            servers_ask: 0,
             peers_ask: 0,
             relays_ask: 0,
         }
@@ -139,6 +168,7 @@ impl cxx_qt::Initialize for qobject::Nearby {
     fn initialize(mut self: Pin<&mut Self>) {
         self.as_mut().set_home(QString::from(&country_code().unwrap_or_default()));
         self.as_mut().set_relay_notice(QString::from(&ratatosk_ffi::relay_source_notice()));
+        self.as_mut().set_server_notice(QString::from(&ratatosk_ffi::mail_server_source_notice()));
         // Области — из своей таблицы: она же ведёт от страны к области,
         // и нужна до всякого похода (и узлам, и реле).
         let regions: Vec<&str> = REGIONS.iter().map(|(region, _)| *region).collect();
@@ -161,9 +191,9 @@ impl qobject::Nearby {
     pub fn look_peers(mut self: Pin<&mut Self>) {
         let code = country_code();
         self.as_mut().set_home(QString::from(&code.clone().unwrap_or_default()));
-        let Some(core) = account::core() else {
+        if account::core().is_none() {
             return self.show_peers(Peers::Refused(CLOSED.to_owned()));
-        };
+        }
         let Some((code, region)) = code.and_then(|code| region_of(&code).map(|region| (code, region.to_owned())))
         else {
             // Страну система не называет: область и страну выберет человек.
@@ -292,6 +322,57 @@ impl qobject::Nearby {
                 }
             });
         });
+    }
+
+    pub fn look_servers(mut self: Pin<&mut Self>) {
+        let Some(core) = account::core() else {
+            self.as_mut().set_servers_refusal(QString::from(CLOSED));
+            return self.set_servers_state(QString::from("refused"));
+        };
+        let ask = self.servers_ask.wrapping_add(1);
+        self.as_mut().rust_mut().servers_ask = ask;
+        self.as_mut().set_servers_state(QString::from("looking"));
+        let qt_thread = self.qt_thread();
+        let client = core.client.clone();
+        std::thread::spawn(move || {
+            let found = match client.fetch_mail_servers() {
+                Ok(servers) => Ok(servers
+                    .iter()
+                    .map(|server| {
+                        // Пояснение — чужой текст: табуляции и переводы
+                        // строк в нём сломали бы свою же запись.
+                        format!("{}\t{}\t{}", server.host, server.account_url, server.note.replace(['\t', '\n'], " "))
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n")),
+                Err(RatatoskError::MailServerList { reason }) => {
+                    Err(ratatosk_ffi::mail_server_list_refusal_text(reason))
+                }
+                Err(other) => Err(other.to_string()),
+            };
+            let _ = qt_thread.queue(move |mut nearby| {
+                if nearby.servers_ask != ask {
+                    return;
+                }
+                match found {
+                    Ok(lines) => {
+                        nearby.as_mut().set_servers_found(QString::from(&lines));
+                        nearby.as_mut().set_servers_state(QString::from("found"));
+                    }
+                    Err(text) => {
+                        nearby.as_mut().set_servers_refusal(QString::from(&text));
+                        nearby.as_mut().set_servers_state(QString::from("refused"));
+                    }
+                }
+            });
+        });
+    }
+
+    pub fn forget_servers(mut self: Pin<&mut Self>) {
+        let ask = self.servers_ask.wrapping_add(1);
+        self.as_mut().rust_mut().servers_ask = ask;
+        self.as_mut().set_servers_found(QString::default());
+        self.as_mut().set_servers_state(QString::from("idle"));
     }
 
     pub fn forget(mut self: Pin<&mut Self>) {

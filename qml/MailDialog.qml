@@ -8,7 +8,12 @@ Dialog {
     id: dialog
 
     required property Transports transports
+    // Подбор сервера из публичного перечня.
+    required property Nearby nearby
     signal refused(string reason)
+
+    readonly property var servers: nearby.serversFound.split("\n").filter(line => line !== "").map(line => line.split("\t"))
+    onClosed: nearby.forgetServers()
 
     readonly property bool portsOk: port(imapPort.text) && port(smtpPort.text)
     function port(text) {
@@ -25,6 +30,7 @@ Dialog {
 
     onAboutToShow: {
         tabs.currentIndex = transports.mailConfigured ? 1 : 0
+        nearby.forgetServers()
         serverUrl.clear()
         address.text = transports.mailAddress
         password.clear()
@@ -71,8 +77,114 @@ Dialog {
                     id: serverUrl
                     Layout.fillWidth: true
                     visible: tabs.currentIndex === 0
-                    placeholderText: qsTr("URL сервера")
+                    placeholderText: qsTr("Ссылка сервера: https://сервер/new")
                     inputMethodHints: Qt.ImhUrlCharactersOnly | Qt.ImhNoAutoUppercase
+                }
+
+                // --- Подбор сервера ---------------------------------------------
+                // Серверов в сборке нет: перечень приносится по просьбе,
+                // а выбирает человек — сервер видит, какие адреса
+                // переписываются между собой и когда.
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    visible: tabs.currentIndex === 0
+                    spacing: 6
+
+                    Label {
+                        Layout.fillWidth: true
+                        visible: dialog.nearby.serversState === "idle"
+                        text: qsTr("Не знаете, какой сервер назвать? Можно принести публичный перечень и выбрать из него.")
+                        opacity: 0.7
+                        font.pixelSize: 13
+                        wrapMode: Text.Wrap
+                    }
+                    // Цена вопроса — до него, словами ядра.
+                    Label {
+                        Layout.fillWidth: true
+                        visible: dialog.nearby.serversState === "idle" || dialog.nearby.serversState === "refused"
+                        text: dialog.nearby.serverNotice
+                        textFormat: Text.PlainText
+                        opacity: 0.7
+                        font.pixelSize: 12
+                        wrapMode: Text.Wrap
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        visible: dialog.nearby.serversState === "refused"
+                        text: dialog.nearby.serversRefusal
+                        textFormat: Text.PlainText
+                        color: Material.color(Material.Orange)
+                        font.pixelSize: 13
+                        wrapMode: Text.Wrap
+                    }
+                    Button {
+                        flat: true
+                        visible: dialog.nearby.serversState === "idle" || dialog.nearby.serversState === "refused"
+                        text: dialog.nearby.serversState === "idle" ? qsTr("Принести перечень серверов") : qsTr("Повторить")
+                        onClicked: dialog.nearby.lookServers()
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        visible: dialog.nearby.serversState === "looking"
+                        spacing: 12
+
+                        BusyIndicator {
+                            running: parent.visible
+                            implicitWidth: 32
+                            implicitHeight: 32
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            text: dialog.transports.torEnabled
+                                ? qsTr("Идём за перечнем через Tor — это не быстро…") : qsTr("Идём за перечнем…")
+                            wrapMode: Text.Wrap
+                        }
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        visible: dialog.nearby.serversState === "found"
+                        text: qsTr("Перечень — не наш совет: серверы мы не проверяли, а пояснения к ним — слова его составителей. Перечень неполон. Выберите сервер — ссылка подставится в поле выше; ящик заведётся, только когда нажмёте «Сохранить».")
+                        opacity: 0.7
+                        font.pixelSize: 12
+                        wrapMode: Text.Wrap
+                    }
+                    Repeater {
+                        model: dialog.nearby.serversState === "found" ? dialog.servers : []
+
+                        delegate: RadioButton {
+                            id: choice
+
+                            required property var modelData
+
+                            Layout.fillWidth: true
+                            checked: serverUrl.text === modelData[1]
+                            onClicked: serverUrl.text = modelData[1]
+
+                            contentItem: ColumnLayout {
+                                spacing: 0
+
+                                Label {
+                                    Layout.fillWidth: true
+                                    Layout.leftMargin: choice.indicator.width + choice.spacing
+                                    text: choice.modelData[0]
+                                    textFormat: Text.PlainText
+                                    font.pixelSize: 14
+                                    elide: Text.ElideMiddle
+                                }
+                                // Чужой текст — простым текстом.
+                                Label {
+                                    Layout.fillWidth: true
+                                    Layout.leftMargin: choice.indicator.width + choice.spacing
+                                    visible: text !== ""
+                                    text: choice.modelData[2] || ""
+                                    textFormat: Text.PlainText
+                                    opacity: 0.7
+                                    font.pixelSize: 12
+                                    wrapMode: Text.Wrap
+                                }
+                            }
+                        }
+                    }
                 }
 
                 Field {
