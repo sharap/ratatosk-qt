@@ -118,11 +118,20 @@ fn read_file(path: &str) -> Result<String, &'static str> {
 }
 
 /// Первый читаемый код на картинке в градациях серого.
+///
+/// Сначала как есть — тёмный код на светлом. Не нашёлся — с перевёрнутой
+/// яркостью: в тёмной теме код нередко рисуют светлым по тёмному, а
+/// разборщик таких сам не берёт.
 pub fn read_code(luma: &[u8], width: usize, height: usize) -> Option<String> {
     if luma.len() != width * height {
         return None;
     }
-    let mut prepared = rqrr::PreparedImage::prepare_from_greyscale(width, height, |x, y| luma[y * width + x]);
+    read_dark_on_light(width, height, |x, y| luma[y * width + x])
+        .or_else(|| read_dark_on_light(width, height, |x, y| 255 - luma[y * width + x]))
+}
+
+fn read_dark_on_light(width: usize, height: usize, at: impl FnMut(usize, usize) -> u8) -> Option<String> {
+    let mut prepared = rqrr::PreparedImage::prepare_from_greyscale(width, height, at);
     prepared
         .detect_grids()
         .into_iter()
@@ -136,23 +145,59 @@ mod tests {
 
     /// Рисует код так, как его показывает окно: клетки с полем вокруг.
     fn picture(text: &str, cell: usize) -> (Vec<u8>, usize) {
+        drawn(text, cell, 4, 0, 255, 255)
+    }
+
+    /// Код с полем `quiet` клеток цвета `light` на фоне `around`.
+    fn drawn(text: &str, cell: usize, quiet: usize, dark: u8, light: u8, around: u8) -> (Vec<u8>, usize) {
         let code = qrcode::QrCode::new(text.as_bytes()).expect("код");
         let modules = code.width();
         let colors = code.to_colors();
-        let side = (modules + 8) * cell;
-        let mut luma = vec![255u8; side * side];
-        for row in 0..modules {
-            for column in 0..modules {
-                if colors[row * modules + column] == qrcode::Color::Dark {
-                    for y in 0..cell {
-                        for x in 0..cell {
-                            luma[((row + 4) * cell + y) * side + (column + 4) * cell + x] = 0;
-                        }
+        let edge = 6;
+        let side = (modules + 2 * edge) * cell;
+        let mut luma = vec![around; side * side];
+        for row in 0..modules + 2 * quiet {
+            for column in 0..modules + 2 * quiet {
+                let inside = row >= quiet && column >= quiet && row < modules + quiet && column < modules + quiet;
+                let is_dark = inside && colors[(row - quiet) * modules + column - quiet] == qrcode::Color::Dark;
+                for y in 0..cell {
+                    for x in 0..cell {
+                        luma[((row + edge - quiet) * cell + y) * side + (column + edge - quiet) * cell + x] =
+                            if is_dark { dark } else { light };
                     }
                 }
             }
         }
         (luma, side)
+    }
+
+    const CARD: &str = "ratatosk:contact?ik=8HDG761GBCM885CSV7XNGRDS&lan=192.168.1.20:40123&name=%D0%90%D0%BB%D0%B8%D1%81%D0%B0";
+
+    #[test]
+    fn reads_a_light_code_on_a_dark_ground() {
+        // Тёмная тема: светлые клетки по тёмному, поле тоже тёмное.
+        let (luma, side) = drawn(CARD, 4, 4, 235, 20, 20);
+        assert_eq!(read_code(&luma, side, side).as_deref(), Some(CARD));
+    }
+
+    #[test]
+    fn reads_a_code_whose_ground_is_not_white() {
+        // Серое и цветное поле: хватает разницы в яркости.
+        let (luma, side) = drawn(CARD, 4, 4, 30, 150, 150);
+        assert_eq!(read_code(&luma, side, side).as_deref(), Some(CARD));
+        // Белая карточка с кодом на тёмной странице.
+        let (luma, side) = drawn(CARD, 4, 4, 0, 255, 25);
+        assert_eq!(read_code(&luma, side, side).as_deref(), Some(CARD));
+    }
+
+    #[test]
+    fn a_field_of_one_cell_is_enough() {
+        // Чужие приложения поле вокруг кода урезают; одной клетки хватает
+        // и обычному коду на тёмной странице, и перевёрнутому на светлой.
+        let (luma, side) = drawn(CARD, 4, 1, 0, 255, 25);
+        assert_eq!(read_code(&luma, side, side).as_deref(), Some(CARD));
+        let (luma, side) = drawn(CARD, 4, 1, 235, 20, 235);
+        assert_eq!(read_code(&luma, side, side).as_deref(), Some(CARD));
     }
 
     #[test]
