@@ -111,11 +111,12 @@ cargo run
 ```
 
 Если `qmake` не в `PATH`, путь к нему задаёт переменная `QMAKE`.
-Живые ступени ядра включаются теми же признаками, что и у него. Приложение
-на Compose собирается с `tor mail nostr ygg-node` и Bluetooth:
+Все ступени доставки ядра (`tor mail nostr ygg-node bt`) включены
+по умолчанию, как у приложения на Compose. Собрать с одной локальной сетью
+(быстрее и без их зависимостей):
 
 ```sh
-cargo run --features tor,mail,nostr,ygg-node,bt
+cargo run --no-default-features
 ```
 
 Без признака ступень остаётся в настройках и честно отказывает.

@@ -751,6 +751,58 @@ DetailPage {
         }
     }
 
+    Row {
+        id: backdropRow
+
+        readonly property string chosen: Session.prefsRev >= 0 ? Session.pref("chat_bg", "") : ""
+
+        name: qsTr("Фон переписки")
+        hint: chosen === "" ? qsTr("Без картинки")
+            : decodeURIComponent(chosen.substring(chosen.lastIndexOf("/") + 1))
+
+        Button {
+            flat: true
+            visible: backdropRow.chosen !== ""
+            text: qsTr("Убрать")
+            onClicked: Session.setPref("chat_bg", "")
+        }
+        Button {
+            flat: true
+            text: qsTr("Выбрать")
+            onClicked: backdropDialog.open()
+        }
+    }
+    ColumnLayout {
+        Layout.fillWidth: true
+        visible: backdropRow.chosen !== ""
+        spacing: 0
+
+        Label {
+            text: qsTr("Плотность фона: %1%").arg(Math.round(backdropSlider.value))
+            opacity: 0.7
+            font.pixelSize: 12
+        }
+        Slider {
+            id: backdropSlider
+
+            Layout.fillWidth: true
+            from: 5
+            to: 100
+            stepSize: 5
+            value: Session.prefsRev >= 0 ? Number(Session.pref("chat_bg_opacity", "100")) : 100
+            // Запись — когда палец отпущен, а не на каждый шаг.
+            onPressedChanged: if (!pressed) Session.setPref("chat_bg_opacity", String(Math.round(value)))
+        }
+    }
+    FileDialog {
+        id: backdropDialog
+
+        title: qsTr("Фон переписки")
+        nameFilters: [qsTr("Картинки") + " (*.png *.jpg *.jpeg *.webp *.bmp)"]
+        // Хранится адрес файла, а не копия: картинка остаётся там, где лежит.
+        onAccepted: Session.setPref("chat_bg", selectedFile.toString())
+    }
+
     Section {
         visible: !Session.companion
         text: qsTr("Сопряжённые устройства")

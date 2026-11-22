@@ -23,6 +23,9 @@ cxx-qt-build = { version = "0.10", features = ["link_qt_object_files"] }
 # Живые ступени ядра — те же признаки, что у него самого; по умолчанию
 # выключены, как и там. Локальная сеть работает без них.
 [features]
+# Все ступени доставки по умолчанию: без них работает только локальная
+# сеть. Собрать с одной ею — `--no-default-features`.
+default = ["tor", "mail", "nostr", "ygg-node", "bt"]
 bt = ["ratatosk-ffi/bt"]
 tor = ["ratatosk-ffi/tor"]
 mail = ["ratatosk-ffi/mail"]

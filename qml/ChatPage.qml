@@ -63,6 +63,10 @@ Page {
             return tell(qsTr("Проигрывать нечем: в системе нет модуля Qt Multimedia"))
         if (kind === "voice" && player.fileId === fileId)
             return player.toggle()
+        // Что просили проиграть: файл готовится не сразу (а кружочек
+        // на слабом видеоядре ещё и перекодируется), и к тому времени
+        // человек мог уйти в другой чат или попросить другое.
+        awaitedMedia = fileId
         // Сначала на диск: плеер читает файл, а не базу.
         // OpenGL ES 2 (PinePhone) показывает полосами ролик, чья ширина
         // не кратна 64: такому видеоядру ролик сначала подгоняется.
@@ -81,7 +85,11 @@ Page {
     }
 
     // Останавливает звук и выгружает плеер с просмотром видео.
+    // Запись, которую готовят к проигрыванию; пусто — никакую не ждут.
+    property string awaitedMedia: ""
+
     function releaseMedia() {
+        awaitedMedia = ""
         if (voice !== null && voice.recording)
             voice.cancel()
         if (player !== null)
@@ -211,6 +219,10 @@ Page {
             // Вид обещает имя, а играть можно только то, что внутри и правда
             // звук или видео: формат проверяется по сигнатуре.
             if (purpose === "voice" || purpose === "video") {
+                // Готова, но уже не нужна: молча остаётся в кэше.
+                if (page.awaitedMedia !== fileId)
+                    return
+                page.awaitedMedia = ""
                 if (!page.voice.looksLike(path, purpose))
                     return page.tell(qsTr("Это не запись: внутри файла другой формат"))
                 if (purpose === "voice")
@@ -239,6 +251,10 @@ Page {
     signal chatRequested(string chatId)
 
     readonly property bool open: model !== null && model.chatId !== ""
+    // Фон переписки: адрес картинки (пусто — без фона) и её плотность.
+    readonly property string backdrop: Session.prefsRev >= 0 ? Session.pref("chat_bg", "") : ""
+    readonly property real backdropOpacity: Session.prefsRev >= 0
+        ? Math.max(0.05, Math.min(1, Number(Session.pref("chat_bg_opacity", "100")) / 100)) : 1
 
     // На что отвечаем и что правим: одно из двух или ничего.
     property string replyId: ""
@@ -411,6 +427,22 @@ Page {
         text: qsTr("Выберите чат")
     }
 
+    // Фон переписки — картинка по выбору человека; сама по себе не ставится.
+    Loader {
+        anchors.fill: parent
+        active: page.open && page.backdrop !== ""
+
+        sourceComponent: Image {
+            source: page.backdrop
+            fillMode: Image.PreserveAspectCrop
+            asynchronous: true
+            // Не крупнее, чем нужно экрану и чем примет слабое видеоядро.
+            sourceSize.width: 2048
+            sourceSize.height: 2048
+            opacity: page.backdropOpacity
+        }
+    }
+
     ListView {
         id: list
 
@@ -464,6 +496,7 @@ Page {
                     Qt.callLater(list.positionViewAtEnd)
             }
             function onChatIdChanged() {
+                page.awaitedMedia = ""
                 list.pinned = true
                 list.settling = true
                 settle.restart()
@@ -579,9 +612,12 @@ Page {
                     width: Math.min(limit, Math.ceil(column.implicitWidth) + 26)
                     height: column.implicitHeight + 16
                     radius: 14
+                    // Цвет тот же, что был у полупрозрачного пузыря на фоне
+                    // окна, но сплошной: на картинке сквозь пузырь текст
+                    // не прочесть.
                     color: row.mine
-                        ? Qt.alpha(Material.accent, 0.25)
-                        : Qt.alpha(Material.foreground, 0.08)
+                        ? Qt.tint(Material.background, Qt.alpha(Material.accent, 0.25))
+                        : Qt.tint(Material.background, Qt.alpha(Material.foreground, 0.08))
                     border.width: page.flashId === row.msgId ? 2 : 0
                     border.color: Material.accent
 
