@@ -151,21 +151,31 @@ Dialog {
                     Repeater {
                         model: dialog.nearby.serversState === "found" ? dialog.servers : []
 
-                        delegate: RadioButton {
+                        // Свой ряд, а не RadioButton с подменённым содержимым:
+                        // без собственной подписи кружок у него встаёт
+                        // посередине и ложится поверх текста.
+                        delegate: RowLayout {
                             id: choice
 
                             required property var modelData
 
                             Layout.fillWidth: true
-                            checked: serverUrl.text === modelData[1]
-                            onClicked: serverUrl.text = modelData[1]
+                            spacing: 4
 
-                            contentItem: ColumnLayout {
+                            RadioButton {
+                                Layout.alignment: Qt.AlignTop
+                                padding: 4
+                                checked: serverUrl.text === choice.modelData[1]
+                                onClicked: serverUrl.text = choice.modelData[1]
+                            }
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                Layout.topMargin: 8
+                                Layout.bottomMargin: 6
                                 spacing: 0
 
                                 Label {
                                     Layout.fillWidth: true
-                                    Layout.leftMargin: choice.indicator.width + choice.spacing
                                     text: choice.modelData[0]
                                     textFormat: Text.PlainText
                                     font.pixelSize: 14
@@ -174,13 +184,16 @@ Dialog {
                                 // Чужой текст — простым текстом.
                                 Label {
                                     Layout.fillWidth: true
-                                    Layout.leftMargin: choice.indicator.width + choice.spacing
                                     visible: text !== ""
                                     text: choice.modelData[2] || ""
                                     textFormat: Text.PlainText
                                     opacity: 0.7
                                     font.pixelSize: 12
                                     wrapMode: Text.Wrap
+                                }
+                                // Выбрать можно и касанием подписи.
+                                TapHandler {
+                                    onTapped: serverUrl.text = choice.modelData[1]
                                 }
                             }
                         }
