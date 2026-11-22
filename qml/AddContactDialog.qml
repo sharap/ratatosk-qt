@@ -35,6 +35,10 @@ Dialog {
             placeholderText: "Ratatosk URI"
             onAccepted: dialog.accept()
         }
+        // Карточку показывают кодом в профиле — отсюда её можно снять камерой.
+        ScanButton {
+            onScanned: text => uri.text = text
+        }
         Label {
             id: refusal
             Layout.fillWidth: true

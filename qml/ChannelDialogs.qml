@@ -173,6 +173,14 @@ Item {
                     inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
                     onTextEdited: subscribeDialog.stage = "link"
                 }
+                // Ссылку канала показывают кодом на его странице.
+                ScanButton {
+                    visible: host !== null && host.canScan === true && subscribeDialog.stage === "link"
+                    onScanned: text => {
+                        link.text = text
+                        subscribeDialog.stage = "link"
+                    }
+                }
 
                 // До предпросмотра: владелец узнает, что каналом интересуются.
                 Note {

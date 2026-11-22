@@ -37,6 +37,28 @@ pub mod qobject {
         #[qsignal]
         fn failed(self: Pin<&mut Voice>, reason: QString);
 
+        /// Видеосообщение готово: файл, длительность и обложка (путь
+        /// к картинке; пусто — обложки нет).
+        #[qsignal]
+        #[cxx_name = "videoReady"]
+        fn video_ready(self: Pin<&mut Voice>, path: QString, duration_ms: f64, cover: QString);
+
+        /// Куда окну писать черновик видеосообщения.
+        #[qinvokable]
+        #[cxx_name = "videoDraft"]
+        fn video_draft(self: &Voice) -> QString;
+
+        /// Готовит записанный черновик к отправке: квадрат, размер, имя
+        /// с длительностью, обложка. Итог — `videoReady` или `failed`.
+        #[qinvokable]
+        #[cxx_name = "finishVideo"]
+        fn finish_video(self: Pin<&mut Voice>, draft: &QString);
+
+        /// Стирает черновик: человек передумал.
+        #[qinvokable]
+        #[cxx_name = "dropVideo"]
+        fn drop_video(self: &Voice, draft: &QString);
+
         /// Начинает запись. Пустая строка — пошла, иначе текст отказа.
         #[qinvokable]
         fn start(self: Pin<&mut Voice>) -> QString;
@@ -389,6 +411,39 @@ impl qobject::Voice {
         });
     }
 
+    pub fn video_draft(&self) -> QString {
+        let dir = recordings_dir();
+        let _ = std::fs::create_dir_all(&dir);
+        crate::files::restrict_to_owner(&dir);
+        QString::from(&*dir.join(VIDEO_DRAFT).to_string_lossy())
+    }
+
+    pub fn drop_video(&self, draft: &QString) {
+        // Стираем только свой черновик: путь приходит из окна.
+        let path = PathBuf::from(draft.to_string().trim_start_matches("file://"));
+        if path.parent() == Some(recordings_dir().as_path()) {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
+    pub fn finish_video(self: Pin<&mut Self>, draft: &QString) {
+        let draft = PathBuf::from(draft.to_string().trim_start_matches("file://"));
+        let qt_thread = self.qt_thread();
+        // Перекодирование — секунды: не на потоке окна.
+        std::thread::spawn(move || {
+            let done = prepare_video(&draft);
+            let _ = std::fs::remove_file(&draft);
+            let _ = qt_thread.queue(move |voice| match done {
+                Ok((file, duration_ms, cover)) => voice.video_ready(
+                    QString::from(&*file.to_string_lossy()),
+                    duration_ms as f64,
+                    QString::from(&*cover.map(|cover| cover.to_string_lossy().into_owned()).unwrap_or_default()),
+                ),
+                Err(reason) => voice.failed(QString::from(&reason)),
+            });
+        });
+    }
+
     pub fn cancel(mut self: Pin<&mut Self>) {
         if let Some(mut process) = self.as_mut().rust_mut().process.take() {
             let _ = process.kill();
@@ -501,5 +556,209 @@ mod tests {
         assert!(!looks_like_mp4(&ogg));
         assert!(!looks_like_mp4(&dir.join("нет такого")));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+// --- Видеосообщение ---------------------------------------------------------------
+
+/// Имя черновика: пишет его окно (камера у Qt), готовит — `prepare_video`.
+const VIDEO_DRAFT: &str = "video-draft.mp4";
+
+/// Сторона кружочка в точках. Кратна 64 нарочно: видео другой ширины
+/// слабое видеоядро (OpenGL ES 2) показывает полосами, и такому получателю
+/// пришлось бы перекодировать его перед показом (см. `files::fit_video`).
+const VIDEO_SIDE: u32 = 384;
+
+/// Длительность ролика, мс, — как её называет `ffprobe`.
+fn probe_duration_ms(path: &Path) -> Option<u64> {
+    let probe = Command::new("ffprobe")
+        .args(["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0"])
+        .arg(path)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    let seconds: f64 = String::from_utf8_lossy(&probe.stdout).trim().parse().ok()?;
+    (seconds.is_finite() && seconds > 0.0).then(|| (seconds * 1000.0).round() as u64)
+}
+
+/// Чем в этой системе кодируется H.264.
+///
+/// `libx264` есть не везде: в Fedora ffmpeg собран без него, и кодировщик
+/// там — `libopenh264`. Спрашиваем сам ffmpeg, один раз.
+pub fn h264_encoder() -> Option<&'static str> {
+    static FOUND: std::sync::OnceLock<Option<&'static str>> = std::sync::OnceLock::new();
+    *FOUND.get_or_init(|| {
+        let listed = Command::new(TOOL)
+            .args(["-hide_banner", "-encoders"])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .ok()?;
+        pick_h264(&String::from_utf8_lossy(&listed.stdout))
+    })
+}
+
+/// Выбор из перечня кодировщиков ffmpeg: программный, а не аппаратный, —
+/// аппаратные названы в перечне и там, где их железа нет.
+fn pick_h264(encoders: &str) -> Option<&'static str> {
+    ["libx264", "libopenh264"]
+        .into_iter()
+        .find(|name| encoders.lines().any(|line| line.split_whitespace().nth(1) == Some(name)))
+}
+
+/// Аргументы кодирования H.264 выбранным кодировщиком. У `libopenh264`
+/// нет ни пресетов, ни постоянного качества — ему называют битрейт.
+pub fn h264_args(encoder: &str, bitrate_kbps: u32) -> Vec<String> {
+    let mut args = vec!["-c:v".to_owned(), encoder.to_owned()];
+    if encoder == "libx264" {
+        args.extend(["-preset", "veryfast", "-crf", "27"].map(str::to_owned));
+    } else {
+        args.extend(["-b:v".to_owned(), format!("{bitrate_kbps}k")]);
+    }
+    args
+}
+
+/// Аргументы перекодирования черновика в кружочек: квадрат из середины
+/// кадра, `VIDEO_SIDE` точек, H.264 и AAC — то, что играет и Android.
+fn video_args(side: u32, encoder: &str) -> Vec<String> {
+    let mut args =
+        vec!["-vf".to_owned(), format!("crop='min(iw,ih)':'min(iw,ih)',scale={side}:{side},format=yuv420p")];
+    args.extend(h264_args(encoder, 700));
+    // Оглавление в начале файла: получатель начнёт играть, не дочитав.
+    args.extend(["-c:a", "aac", "-b:a", "64k", "-ac", "1", "-movflags", "+faststart"].map(str::to_owned));
+    args
+}
+
+/// Черновик → видеосообщение: файл с длительностью в имени и обложка.
+fn prepare_video(draft: &Path) -> Result<(PathBuf, u64, Option<PathBuf>), String> {
+    if !looks_like_mp4(draft) {
+        return Err("Запись не получилась: камера не отдала видео".to_owned());
+    }
+    let Some(encoder) = h264_encoder() else {
+        return Err("Видео не подготовилось: в ffmpeg этой системы нет кодировщика H.264".to_owned());
+    };
+    let dir = recordings_dir();
+    let staged = dir.join("video-staged.mp4");
+    let encoded = Command::new(TOOL)
+        .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
+        .arg(draft)
+        .args(video_args(VIDEO_SIDE, encoder))
+        .arg(&staged)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|error| format!("Видео не подготовилось: не запустился ffmpeg ({error})"))?;
+    if !encoded.status.success() {
+        let _ = std::fs::remove_file(&staged);
+        let why = String::from_utf8_lossy(&encoded.stderr);
+        let why = why.lines().last().unwrap_or_default();
+        return Err(format!("Видео не подготовилось: {why}"));
+    }
+    // Длительность — у готового файла: она уходит в имя, и по ней ролик
+    // показывается до приёма.
+    let Some(duration_ms) = probe_duration_ms(&staged).filter(|ms| *ms >= 300) else {
+        let _ = std::fs::remove_file(&staged);
+        return Err("Запись слишком короткая".to_owned());
+    };
+    let duration_ms = duration_ms.min(MAX_VIDEO_MS);
+    let file = dir.join(format!("{duration_ms}.video.mp4"));
+    std::fs::rename(&staged, &file).map_err(|error| format!("Видео не сохранилось: {error}"))?;
+    Ok((file.clone(), duration_ms, video_cover(&file, &dir)))
+}
+
+/// Обложка — кадр из начала ролика, не тяжелее предела превью у ядра.
+/// Не вышла — ролик уйдёт без неё: это не повод не отправлять.
+fn video_cover(file: &Path, dir: &Path) -> Option<PathBuf> {
+    let cover = dir.join("video-cover.jpg");
+    let limit = ratatosk_ffi::max_preview_bytes() as u64;
+    for (side, quality) in [(240, "5"), (160, "8"), (96, "12")] {
+        let made = Command::new(TOOL)
+            .args(["-hide_banner", "-loglevel", "error", "-y", "-ss", "0.2", "-i"])
+            .arg(file)
+            .args(["-frames:v", "1", "-vf", &format!("scale={side}:{side}"), "-q:v", quality])
+            .arg(&cover)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success());
+        if made && std::fs::metadata(&cover).is_ok_and(|meta| meta.len() > 0 && meta.len() <= limit) {
+            return Some(cover);
+        }
+    }
+    let _ = std::fs::remove_file(&cover);
+    None
+}
+
+#[cfg(test)]
+mod video_tests {
+    use super::*;
+
+    #[test]
+    fn the_side_plays_on_a_weak_gpu_without_refitting() {
+        assert_eq!(VIDEO_SIDE % 64, 0);
+        let args = video_args(VIDEO_SIDE, "libx264").join(" ");
+        assert!(args.contains("scale=384:384"), "{args}");
+        assert!(args.contains("crop='min(iw,ih)':'min(iw,ih)'"), "{args}");
+        assert!(args.contains("-c:v libx264 -preset veryfast -crf 27"), "{args}");
+        // Другому кодировщику называют битрейт: постоянного качества у него нет.
+        let args = video_args(VIDEO_SIDE, "libopenh264").join(" ");
+        assert!(args.contains("-c:v libopenh264 -b:v 700k"), "{args}");
+        assert!(!args.contains("crf") && !args.contains("preset"), "{args}");
+    }
+
+    #[test]
+    fn the_encoder_is_the_software_one_the_system_has() {
+        // Перечень Fedora: libx264 нет, аппаратные названы, хотя железа нет.
+        let fedora = " V....D libopenh264          OpenH264 H.264\n V....D h264_nvenc           NVIDIA NVENC\n A....D aac                  AAC\n";
+        assert_eq!(pick_h264(fedora), Some("libopenh264"));
+        let both = " V....D libx264              libx264 H.264\n V....D libopenh264          OpenH264\n";
+        assert_eq!(pick_h264(both), Some("libx264"));
+        assert_eq!(pick_h264(" V....D h264_vaapi           H.264/AVC (VAAPI)\n"), None);
+        // Имя в описании другого кодировщика — не кодировщик.
+        assert_eq!(pick_h264(" V....D other                wraps libx264 somehow\n"), None);
+    }
+
+    /// Настоящий проход, если в системе есть ffmpeg: прямоугольный ролик
+    /// со звуком становится квадратным кружочком с длительностью в имени.
+    #[test]
+    fn a_draft_becomes_a_square_named_message() {
+        // Нет ffmpeg или кодировщика — проверять нечем.
+        if h264_encoder().is_none() {
+            return;
+        }
+        let root = std::env::temp_dir().join(format!("ratatosk-video-test-{}", std::process::id()));
+        std::env::set_var("RATATOSK_QT_ROOT", &root);
+        let dir = recordings_dir();
+        std::fs::create_dir_all(&dir).unwrap();
+        let draft = dir.join(VIDEO_DRAFT);
+        let made = Command::new(TOOL)
+            .args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=640x480:rate=30", "-f", "lavfi", "-i", "sine"])
+            .args(["-t", "2", "-pix_fmt", "yuv420p"])
+            .arg(&draft)
+            .status()
+            .unwrap();
+        assert!(made.success());
+
+        let (file, duration_ms, cover) = prepare_video(&draft).expect("подготовка");
+        assert!((1800..=2300).contains(&duration_ms), "{duration_ms}");
+        let name = file.file_name().unwrap().to_string_lossy().into_owned();
+        assert_eq!(video_duration(&name), Some(duration_ms), "{name}");
+        assert!(looks_like_mp4(&file));
+        let size = Command::new("ffprobe")
+            .args(["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0"])
+            .arg(&file)
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&size.stdout).trim().trim_end_matches(','), "384,384");
+        let cover = cover.expect("обложка");
+        assert!(std::fs::metadata(&cover).unwrap().len() <= ratatosk_ffi::max_preview_bytes() as u64);
+
+        // Не видео — отказ словами, а не ролик из мусора.
+        std::fs::write(&draft, b"not a video at all").unwrap();
+        assert!(prepare_video(&draft).is_err());
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

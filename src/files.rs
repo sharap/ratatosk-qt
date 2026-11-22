@@ -294,7 +294,7 @@ pub fn clear_media_cache() {
     }
 }
 
-fn restrict_to_owner(dir: &Path) {
+pub fn restrict_to_owner(dir: &Path) {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -768,6 +768,8 @@ fn fit_video(source: &Path) -> Option<PathBuf> {
     if target == width {
         return None;
     }
+    // Кодировать нечем — показываем как есть: полосы лучше, чем ничего.
+    let encoder = crate::voice::h264_encoder()?;
     let fitted = source.with_extension("fit.mp4");
     if fitted.exists() {
         return Some(fitted);
@@ -778,7 +780,8 @@ fn fit_video(source: &Path) -> Option<PathBuf> {
     let done = Command::new("ffmpeg")
         .args(["-v", "error", "-y", "-i"])
         .arg(source)
-        .args(["-vf", &format!("scale={target}:-2"), "-c:v", "libx264", "-preset", "ultrafast", "-crf", "24"])
+        .args(["-vf", &format!("scale={target}:-2")])
+        .args(crate::voice::h264_args(encoder, 1200))
         .args(["-pix_fmt", "yuv420p", "-c:a", "copy"])
         .arg(&partial)
         .stdin(Stdio::null())

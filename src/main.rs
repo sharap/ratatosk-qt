@@ -18,6 +18,7 @@ mod osk;
 mod pairing;
 mod pairings;
 mod prefs;
+mod scan;
 mod secrets;
 mod seed;
 mod session;

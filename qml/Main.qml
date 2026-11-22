@@ -175,6 +175,45 @@ ApplicationWindow {
         requestActivate()
     }
 
+    // --- Сканер QR ------------------------------------------------------------
+    // Грузится по первой просьбе, а не при запуске: вместе с ним
+    // поднимается Qt Multimedia. Есть ли модуль вообще, узнаём сразу —
+    // пустой пробой, — чтобы не показывать кнопку, которая не сработает.
+    readonly property bool canScan: scanProbe.status === Loader.Ready
+    property var scanDone: null
+
+    function scanQr(done) {
+        scanDone = done
+        scanLoader.active = true
+        if (scanLoader.item !== null)
+            scanLoader.item.start()
+    }
+    Loader {
+        id: scanProbe
+
+        source: "QrScannerProbe.qml"
+    }
+    Loader {
+        id: scanLoader
+
+        active: false
+        source: "QrScanner.qml"
+        onLoaded: item.start()
+    }
+    Connections {
+        target: scanLoader.item
+        function onScanned(text) {
+            if (root.scanDone !== null)
+                root.scanDone(text)
+            root.scanDone = null
+        }
+        // Закрыт — выгружаем: живая камера при выходе роняла бы
+        // приложение так же, как живой плеер.
+        function onClosed() {
+            Qt.callLater(() => scanLoader.active = false)
+        }
+    }
+
     Loader {
         id: trayLoader
 

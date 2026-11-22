@@ -56,6 +56,10 @@ Dialog {
                 echoMode: TextInput.Password
                 inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
             }
+            // Ссылку сопряжения основное устройство показывает кодом.
+            ScanButton {
+                onScanned: text => link.text = text
+            }
 
             CheckBox {
                 id: remember

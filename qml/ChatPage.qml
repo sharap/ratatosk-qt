@@ -96,8 +96,11 @@ Page {
             player.stop()
         if (videoLoader.item !== null)
             videoLoader.item.close()
+        if (recorderLoader.item !== null)
+            recorderLoader.item.finish(false)
         playerLoader.active = false
         videoLoader.active = false
+        recorderLoader.active = false
     }
 
     Loader {
@@ -107,6 +110,37 @@ Page {
     Loader {
         id: videoLoader
         source: "VideoViewer.qml"
+    }
+    // Запись кружочка: камера поднимается по просьбе, а не при запуске.
+    Loader {
+        id: recorderLoader
+        active: false
+        source: "VideoRecorder.qml"
+        onLoaded: item.start(page.voice.videoDraft())
+    }
+    Connections {
+        target: recorderLoader.item
+        function onRecorded(path) {
+            page.tell(qsTr("Готовлю видеосообщение…"))
+            page.voice.finishVideo(path)
+        }
+        // Пустая причина — человек передумал: черновик стирается молча.
+        function onFailed(reason) {
+            page.voice.dropVideo(recorderLoader.item.draft)
+            page.tell(reason)
+        }
+        function onClosed() {
+            Qt.callLater(() => recorderLoader.active = false)
+        }
+    }
+    // Слабое видеоядро (PinePhone): запись видео ему не по силам.
+    readonly property bool weak: GraphicsInfo.api === GraphicsInfo.OpenGL && GraphicsInfo.majorVersion < 3
+    function startVideo() {
+        if (videoLoader.item === null)
+            return tell(qsTr("Записывать нечем: в системе нет модуля Qt Multimedia"))
+        recorderLoader.active = true
+        if (recorderLoader.item !== null)
+            recorderLoader.item.start(voice.videoDraft())
     }
     Connections {
         target: playerLoader.item
@@ -138,6 +172,12 @@ Page {
         }
         function onFailed(reason) {
             page.tell(reason)
+        }
+        // Кружочек готов: квадрат, имя с длительностью, обложка — в превью.
+        function onVideoReady(path, durationMs, cover) {
+            page.tell(page.files.send(page.model.chatId, path, cover, ""))
+            list.pinned = true
+            page.model.refresh()
         }
     }
     property var receivingOf: ({})
@@ -1599,7 +1639,19 @@ Page {
                         }
                     }
                 }
-                // Пока писать нечего, на месте отправки — запись голоса.
+                // Пока писать нечего, на месте отправки — запись: кружочек
+                // (там, где его потянет машина) и голос.
+                ToolButton {
+                    visible: page.voice !== null && page.voice.available && page.editId === ""
+                        && input.text.trim() === "" && page.pending.length === 0
+                        && !page.weak && videoLoader.item !== null
+                    text: "🎥"
+                    font.pixelSize: 18
+                    focusPolicy: Qt.NoFocus
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Записать видеосообщение")
+                    onClicked: page.startVideo()
+                }
                 ToolButton {
                     visible: page.voice !== null && page.voice.available && page.editId === ""
                         && input.text.trim() === "" && page.pending.length === 0
