@@ -11,6 +11,7 @@ mod data;
 mod files;
 mod markup;
 mod mesh;
+mod nearby;
 mod models;
 mod notify;
 mod osk;

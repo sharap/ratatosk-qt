@@ -413,6 +413,20 @@ DetailPage {
             onClicked: peersDialog.open()
         }
     }
+    // Чтобы войти в меш, нужно назвать чужие узлы — а человеку, который
+    // не знает слова «yggdrasil», назвать их нечем. У внешнего демона
+    // пиры свои, и подбирать их ему не нам.
+    Row {
+        visible: page.mesh.mode !== "external"
+        name: qsTr("Подобрать узлы поближе")
+        hint: qsTr("Принесём публичный список и покажем узлы в вашей стране. Выбираете вы: узел видит, от кого и кому идут ваши пакеты.")
+
+        Button {
+            flat: true
+            text: qsTr("Подобрать")
+            onClicked: nearbyDialog.start("peers")
+        }
+    }
 
     // --- Nostr ----------------------------------------------------------------------
 
@@ -432,6 +446,16 @@ DetailPage {
                 confirm.ask([page.nostr.warning, page.nostr.noFilesNotice],
                     () => page.tell(page.nostr.switchOn(true)))
             }
+        }
+    }
+    Row {
+        name: qsTr("Подобрать реле поближе")
+        hint: qsTr("Спросим, какие реле бывают в ваших краях, и проверим каждое. Выбираете вы: реле видит, кто с кем переписывается.")
+
+        Button {
+            flat: true
+            text: qsTr("Подобрать")
+            onClicked: nearbyDialog.start("relays")
         }
     }
     ColumnLayout {
@@ -959,6 +983,17 @@ DetailPage {
     NoticeDialog {
         id: confirm
         onClosed: acceptText = qsTr("Продолжить")
+    }
+
+    Nearby { id: nearby }
+    NearbyDialog {
+        id: nearbyDialog
+
+        nearby: nearby
+        mesh: page.mesh
+        nostr: page.nostr
+        transports: page.transports
+        onTold: text => page.tell(text)
     }
 
     LinesDialog {

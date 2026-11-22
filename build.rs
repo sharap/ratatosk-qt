@@ -36,6 +36,7 @@ fn main() {
                 "qml/PairedDevices.qml",
                 "qml/DialogButtons.qml",
                 "qml/StateSwitch.qml",
+                "qml/NearbyDialog.qml",
             ]),
     )
     .qt_module("Quick")
@@ -43,7 +44,7 @@ fn main() {
     // Виджеты — ради QApplication: без него нет значка в трее там, где
     // рабочий стол не даёт Qt своей области уведомлений.
     .qt_module("Widgets")
-    .files(["src/models.rs", "src/session.rs", "src/cards.rs", "src/transports.rs", "src/mesh.rs", "src/files.rs", "src/voice.rs", "src/notify.rs", "src/app.rs", "src/backup.rs", "src/channels.rs", "src/pairing.rs"])
+    .files(["src/models.rs", "src/session.rs", "src/cards.rs", "src/transports.rs", "src/mesh.rs", "src/files.rs", "src/voice.rs", "src/notify.rs", "src/app.rs", "src/backup.rs", "src/channels.rs", "src/pairing.rs", "src/nearby.rs"])
     .qrc_resources(["assets/icon.png"])
     .build();
 
