@@ -1413,35 +1413,58 @@ Page {
 
                         required property string modelData
                         required property int index
+                        readonly property bool picture: page.files.isImage(page.baseName(modelData))
+                        // Сколько места имени: плашка не шире строки ввода.
+                        readonly property real room: Math.min(260, chip.parent.width)
+                            - (picture ? 44 : 12) - 30
 
-                        width: Math.min(chipRow.implicitWidth + 12, 260)
-                        height: 30
-                        radius: 15
+                        width: (picture ? 44 : 12) + chipName.width + 30
+                        height: picture ? 44 : 30
+                        radius: picture ? 8 : 15
                         color: Qt.alpha(Material.foreground, 0.1)
 
-                        RowLayout {
-                            id: chipRow
+                        // Миниатюра: что именно уйдёт, видно до отправки.
+                        // Декодируется сразу мелкой — снимок бывает огромным.
+                        Loader {
+                            x: 4
+                            y: 4
+                            width: 36
+                            height: 36
+                            active: chip.picture
 
-                            anchors.fill: parent
-                            anchors.leftMargin: 10
+                            sourceComponent: Image {
+                                source: chip.modelData
+                                sourceSize.width: 108
+                                sourceSize.height: 108
+                                fillMode: Image.PreserveAspectCrop
+                                asynchronous: true
+                                autoTransform: true
+                                clip: true
+                            }
+                        }
+                        Label {
+                            id: chipName
+
+                            x: chip.picture ? 44 : 12
+                            anchors.verticalCenter: parent.verticalCenter
+                            // Имя не длиннее отведённого: лишнее — многоточием.
+                            width: Math.min(implicitWidth, Math.max(40, chip.room))
+                            text: page.baseName(chip.modelData)
+                            textFormat: Text.PlainText
+                            font.pixelSize: 13
+                            elide: Text.ElideMiddle
+                        }
+                        ToolButton {
+                            anchors.right: parent.right
                             anchors.rightMargin: 2
-                            spacing: 2
-
-                            Label {
-                                Layout.fillWidth: true
-                                text: page.baseName(chip.modelData)
-                                textFormat: Text.PlainText
-                                font.pixelSize: 13
-                                elide: Text.ElideMiddle
-                            }
-                            ToolButton {
-                                Layout.preferredWidth: 26
-                                Layout.preferredHeight: 26
-                                text: "✕"
-                                font.pixelSize: 11
-                                focusPolicy: Qt.NoFocus
-                                onClicked: page.pending = page.pending.filter((path, at) => at !== chip.index)
-                            }
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 26
+                            height: 26
+                            padding: 0
+                            text: "✕"
+                            font.pixelSize: 11
+                            focusPolicy: Qt.NoFocus
+                            onClicked: page.pending = page.pending.filter((path, at) => at !== chip.index)
                         }
                     }
                 }
