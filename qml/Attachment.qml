@@ -7,7 +7,7 @@ import chat.ratatosk.qt
 // Одно вложение в сообщении: что это, в каком оно состоянии и что с ним
 // можно сделать прямо сейчас.
 ColumnLayout {
-    id: item
+    id: att
 
     // Поля из модели: идентификатор, имя, размер, входящее, принято,
     // получено целиком, получено кусков, всего кусков, есть превью.
@@ -71,40 +71,51 @@ ColumnLayout {
 
     // Превью приготовил отправитель. Декодируем сразу в размер показа:
     // чужая картинка может быть любой величины.
-    Image {
-        id: thumbnail
-
+    //
+    // Корень зовётся `att`, не `item`: внутри Loader `item` — его свойство.
+    // Каждая часть вложения строится, только когда она нужна: вложение
+    // бывает одного вида и в одном состоянии, а строилось всё сразу —
+    // три вида показа и пять кнопок, — и прокрутка чата с файлами
+    // на слабой машине платила за это на каждой строке.
+    Loader {
         Layout.maximumWidth: 260
         Layout.maximumHeight: 260
-        Layout.preferredWidth: Math.min(260, implicitWidth)
-        Layout.preferredHeight: implicitWidth > 0 ? Layout.preferredWidth * implicitHeight / implicitWidth : 0
-        visible: item.kind === "" && item.hasPreview && item.picture && status === Image.Ready
-        source: item.kind === "" && item.hasPreview && item.picture && item.files.previewRev >= 0 ? item.files.preview(item.fileId) : ""
-        sourceSize.width: 520
-        sourceSize.height: 520
-        fillMode: Image.PreserveAspectFit
-        asynchronous: true
+        Layout.preferredWidth: item !== null ? Math.min(260, item.implicitWidth) : 0
+        Layout.preferredHeight: item !== null && item.implicitWidth > 0 ? Layout.preferredWidth * item.implicitHeight / item.implicitWidth : 0
+        active: att.kind === "" && att.hasPreview && att.picture
+        visible: active && item !== null && item.status === Image.Ready
 
-        TapHandler {
-            enabled: item.complete
-            onTapped: item.openRequested(item.fileId, item.name)
+        sourceComponent: Image {
+            source: att.files.previewRev >= 0 ? att.files.preview(att.fileId) : ""
+            sourceSize.width: 520
+            sourceSize.height: 520
+            fillMode: Image.PreserveAspectFit
+            asynchronous: true
+
+            TapHandler {
+                enabled: att.complete
+                onTapped: att.openRequested(att.fileId, att.name)
+            }
         }
     }
 
     // --- Голосовое: кнопка, волна, длительность --------------------------------
-    RowLayout {
+    Loader {
         Layout.fillWidth: true
-        visible: item.kind === "voice"
+        active: att.kind === "voice"
+        visible: active
+
+        sourceComponent: RowLayout {
         spacing: 8
 
         RoundButton {
-            enabled: item.complete
+            enabled: att.complete
             focusPolicy: Qt.NoFocus
-            text: item.mine && item.playing ? "⏸" : "▶"
+            text: att.mine && att.playing ? "⏸" : "▶"
             font.pixelSize: 16
             ToolTip.visible: hovered
-            ToolTip.text: item.mine && item.playing ? qsTr("Пауза") : qsTr("Слушать")
-            onClicked: item.playRequested(item.fileId, item.name)
+            ToolTip.text: att.mine && att.playing ? qsTr("Пауза") : qsTr("Слушать")
+            onClicked: att.playRequested(att.fileId, att.name)
         }
         ColumnLayout {
             Layout.fillWidth: true
@@ -122,7 +133,7 @@ ColumnLayout {
 
                     anchors.fill: parent
                     visible: false
-                    source: item.kind === "voice" && item.hasPreview && item.files.previewRev >= 0 ? item.files.preview(item.fileId) : ""
+                    source: att.kind === "voice" && att.hasPreview && att.files.previewRev >= 0 ? att.files.preview(att.fileId) : ""
                     sourceSize.width: 480
                     sourceSize.height: 96
                     fillMode: Image.Stretch
@@ -136,77 +147,59 @@ ColumnLayout {
                     colorizationColor: Material.foreground
                     opacity: 0.45
                 }
-                Item {
-                    width: parent.width * (item.mine ? item.playPosition : 0)
+                // Сыгранная часть — только у записи, которая играет.
+                Loader {
+                    width: parent.width * att.playPosition
                     height: parent.height
                     clip: true
+                    active: att.mine
 
-                    MultiEffect {
-                        width: wave.width
-                        height: wave.height
-                        visible: wave.status === Image.Ready
-                        source: wave
-                        colorization: 1
-                        colorizationColor: Material.accent
+                    sourceComponent: Item {
+                        MultiEffect {
+                            width: wave.width
+                            height: wave.height
+                            visible: wave.status === Image.Ready
+                            source: wave
+                            colorization: 1
+                            colorizationColor: Material.accent
+                        }
                     }
                 }
                 // Без волны — просто полоса хода.
-                ProgressBar {
+                Loader {
                     anchors.verticalCenter: parent.verticalCenter
                     width: parent.width
-                    visible: wave.status !== Image.Ready
-                    value: item.mine ? item.playPosition : 0
+                    active: wave.status !== Image.Ready && wave.status !== Image.Loading
+
+                    sourceComponent: ProgressBar {
+                        value: att.mine ? att.playPosition : 0
+                    }
                 }
             }
             Label {
-                text: qsTr("Голосовое") + " · " + item.clock(item.durationMs)
+                text: qsTr("Голосовое") + " · " + att.clock(att.durationMs)
                 opacity: 0.7
                 font.pixelSize: 12
             }
         }
+        }
     }
 
     // --- Видеосообщение: круглая обложка -----------------------------------------
-    Item {
+    Loader {
         Layout.preferredWidth: 200
         Layout.preferredHeight: 200
-        visible: item.kind === "video"
+        active: att.kind === "video"
+        visible: active
 
-        Rectangle {
+        sourceComponent: Item {
+        // Круг вырезается на холсте, как у лица: эффект с маской держал
+        // два слоя на каждый кружочек.
+        Avatar {
             anchors.fill: parent
-            radius: width / 2
-            color: Qt.alpha(Material.foreground, 0.15)
-        }
-        Image {
-            id: cover
-
-            anchors.fill: parent
-            visible: false
-            source: item.kind === "video" && item.hasPreview && item.files.previewRev >= 0 ? item.files.preview(item.fileId) : ""
-            sourceSize.width: 400
-            sourceSize.height: 400
-            fillMode: Image.PreserveAspectCrop
-            asynchronous: true
-            layer.enabled: status === Image.Ready
-        }
-        Item {
-            id: circle
-
-            anchors.fill: parent
-            visible: false
-            layer.enabled: cover.status === Image.Ready
-
-            Rectangle {
-                anchors.fill: parent
-                radius: width / 2
-            }
-        }
-        MultiEffect {
-            anchors.fill: parent
-            visible: cover.status === Image.Ready
-            source: cover
-            maskEnabled: true
-            maskSource: circle
+            size: 200
+            backdrop: Qt.alpha(Material.foreground, 0.15)
+            source: att.hasPreview && att.files.previewRev >= 0 ? att.files.preview(att.fileId) : ""
         }
         Rectangle {
             anchors.centerIn: parent
@@ -214,7 +207,7 @@ ColumnLayout {
             height: 56
             radius: 28
             color: "#99000000"
-            opacity: item.complete ? 1 : 0.4
+            opacity: att.complete ? 1 : 0.4
 
             Label {
                 anchors.centerIn: parent
@@ -228,25 +221,26 @@ ColumnLayout {
             anchors.bottom: parent.bottom
             anchors.bottomMargin: 10
             padding: 3
-            text: item.clock(item.durationMs)
+            text: att.clock(att.durationMs)
             color: "white"
             font.pixelSize: 12
             background: Rectangle { radius: 8; color: "#99000000" }
         }
         TapHandler {
-            enabled: item.complete
-            onTapped: item.playRequested(item.fileId, item.name)
+            enabled: att.complete
+            onTapped: att.playRequested(att.fileId, att.name)
+        }
         }
     }
 
     RowLayout {
         Layout.fillWidth: true
         // У записи вместо имени файла — её вид: сырое имя нигде не показываем.
-        visible: item.kind !== "voice"
+        visible: att.kind !== "voice"
         spacing: 8
 
         Label {
-            text: item.kind === "video" ? "🎬" : item.picture ? "🖼" : "📎"
+            text: att.kind === "video" ? "🎬" : att.picture ? "🖼" : "📎"
             font.pixelSize: 18
         }
         ColumnLayout {
@@ -255,7 +249,7 @@ ColumnLayout {
 
             Label {
                 Layout.fillWidth: true
-                text: item.kind === "video" ? qsTr("Видеосообщение") : item.name
+                text: att.kind === "video" ? qsTr("Видеосообщение") : att.name
                 textFormat: Text.PlainText
                 font.pixelSize: 14
                 elide: Text.ElideMiddle
@@ -263,20 +257,20 @@ ColumnLayout {
             Label {
                 Layout.fillWidth: true
                 text: {
-                    const size = item.sizeText(item.size)
-                    if (item.savingOf[item.fileId] !== undefined && item.savingOf[item.fileId] < 1)
-                        return size + " · " + qsTr("Сохранение: %1%").arg(item.percent(item.savingOf[item.fileId]))
-                    if (!item.incoming) {
-                        const sent = item.sendingOf[item.fileId]
+                    const size = att.sizeText(att.size)
+                    if (att.savingOf[att.fileId] !== undefined && att.savingOf[att.fileId] < 1)
+                        return size + " · " + qsTr("Сохранение: %1%").arg(att.percent(att.savingOf[att.fileId]))
+                    if (!att.incoming) {
+                        const sent = att.sendingOf[att.fileId]
                         return sent !== undefined && sent < 1
-                            ? size + " · " + qsTr("Отдаётся: %1%").arg(item.percent(sent)) : size
+                            ? size + " · " + qsTr("Отдаётся: %1%").arg(att.percent(sent)) : size
                     }
-                    if (item.complete)
+                    if (att.complete)
                         return size
-                    if (item.accepted)
-                        return size + " · " + qsTr("Получение: %1%").arg(item.percent(item.received))
-                    return item.received > 0
-                        ? size + " · " + qsTr("Остановлено на %1%").arg(item.percent(item.received)) : size
+                    if (att.accepted)
+                        return size + " · " + qsTr("Получение: %1%").arg(att.percent(att.received))
+                    return att.received > 0
+                        ? size + " · " + qsTr("Остановлено на %1%").arg(att.percent(att.received)) : size
                 }
                 opacity: 0.7
                 font.pixelSize: 12
@@ -285,16 +279,20 @@ ColumnLayout {
         }
     }
 
-    ProgressBar {
+    Loader {
         Layout.fillWidth: true
-        visible: item.incoming && item.accepted && !item.complete
-        value: item.received
+        active: att.incoming && att.accepted && !att.complete
+        visible: active
+
+        sourceComponent: ProgressBar {
+            value: att.received
+        }
     }
     // Передача стоит — слова ядра о причине.
     Label {
         Layout.fillWidth: true
-        visible: text !== "" && !item.complete
-        text: item.stalledOf[item.fileId] !== undefined ? item.stalledOf[item.fileId] : ""
+        visible: text !== "" && !att.complete
+        text: att.stalledOf[att.fileId] !== undefined ? att.stalledOf[att.fileId] : ""
         textFormat: Text.PlainText
         color: Material.color(Material.Orange)
         font.pixelSize: 12
@@ -305,38 +303,52 @@ ColumnLayout {
         Layout.fillWidth: true
         spacing: 4
 
-        component Act: Button {
-            flat: true
-            focusPolicy: Qt.NoFocus
-            padding: 6
-            font.pixelSize: 13
+        // Кнопка строится, только когда показана.
+        component Act: Loader {
+            id: act
+
+            property bool shown: false
+            property string text: ""
+            signal clicked()
+
+            active: shown
+            visible: shown
+
+            sourceComponent: Button {
+                flat: true
+                focusPolicy: Qt.NoFocus
+                padding: 6
+                font.pixelSize: 13
+                text: act.text
+                onClicked: act.clicked()
+            }
         }
 
         Act {
-            visible: item.incoming && !item.accepted && !item.complete
-            text: item.received > 0 ? qsTr("Продолжить приём") : qsTr("Принять")
-            onClicked: item.refused(item.files.accept(item.fileId))
+            shown: att.incoming && !att.accepted && !att.complete
+            text: att.received > 0 ? qsTr("Продолжить приём") : qsTr("Принять")
+            onClicked: att.refused(att.files.accept(att.fileId))
         }
         Act {
-            visible: item.incoming && !item.accepted && !item.complete
+            shown: att.incoming && !att.accepted && !att.complete
             text: qsTr("Отклонить")
-            onClicked: item.refused(item.files.decline(item.fileId))
+            onClicked: att.refused(att.files.decline(att.fileId))
         }
         Act {
-            visible: item.incoming && item.accepted && !item.complete
+            shown: att.incoming && att.accepted && !att.complete
             text: qsTr("Остановить приём")
-            onClicked: item.refused(item.files.pause(item.fileId))
+            onClicked: att.refused(att.files.pause(att.fileId))
         }
         Act {
             // Запись проигрывается своей кнопкой.
-            visible: item.complete && item.kind === ""
+            shown: att.complete && att.kind === ""
             text: qsTr("Открыть")
-            onClicked: item.openRequested(item.fileId, item.name)
+            onClicked: att.openRequested(att.fileId, att.name)
         }
         Act {
-            visible: item.complete
+            shown: att.complete
             text: qsTr("Сохранить")
-            onClicked: item.saveRequested(item.fileId, item.name)
+            onClicked: att.saveRequested(att.fileId, att.name)
         }
     }
 }

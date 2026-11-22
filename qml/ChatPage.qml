@@ -426,6 +426,10 @@ Page {
         // Чат только что открыт и ещё встаёт на место: в это время верх
         // списка на экране не значит, что человек листает назад.
         property bool settling: true
+        // Пока человек листает, список к концу не тянется: высота строк
+        // уточняется на ходу, и каждое уточнение иначе дёргало бы его вниз
+        // и заставляло строить строки у конца заново.
+        onMovementStarted: pinned = false
         onMovementEnded: pinned = atYEnd
         onCountChanged: {
             if (pinned)
@@ -622,60 +626,72 @@ Page {
                         }
 
                         // Цитата: касание ведёт к сообщению, если оно загружено.
-                        Rectangle {
+                        // Редкие части строки строятся, только когда они
+                        // есть: на слабой машине цена строки — это цена
+                        // прокрутки.
+                        Loader {
                             Layout.fillWidth: true
-                            Layout.preferredWidth: Math.max(quoteName.implicitWidth, Math.min(quoteBody.implicitWidth, 260)) + 16
-                            visible: row.replyId !== ""
-                            implicitHeight: quote.implicitHeight + 8
-                            radius: 6
-                            color: Qt.alpha(Material.foreground, 0.07)
+                            Layout.preferredWidth: item !== null ? item.wanted : 0
+                            active: row.replyId !== ""
+                            visible: active
 
-                            Rectangle {
-                                width: 3
-                                height: parent.height
-                                radius: 2
-                                color: Material.accent
-                            }
-                            ColumnLayout {
-                                id: quote
+                            sourceComponent: Rectangle {
+                                readonly property real wanted: Math.max(quoteName.implicitWidth, Math.min(quoteBody.implicitWidth, 260)) + 16
 
-                                anchors.fill: parent
-                                anchors.margins: 4
-                                anchors.leftMargin: 10
-                                spacing: 0
+                                implicitHeight: quote.implicitHeight + 8
+                                radius: 6
+                                color: Qt.alpha(Material.foreground, 0.07)
 
-                                Label {
-                                    id: quoteName
-                                    Layout.fillWidth: true
-                                    visible: row.replyText !== "\u0001"
-                                    text: page.quoteAuthor(row.replyAuthor)
-                                    textFormat: Text.PlainText
+                                Rectangle {
+                                    width: 3
+                                    height: parent.height
+                                    radius: 2
                                     color: Material.accent
-                                    font.pixelSize: 12
-                                    elide: Text.ElideRight
                                 }
-                                Label {
-                                    id: quoteBody
-                                    Layout.fillWidth: true
-                                    text: row.replyText === "\u0001" ? qsTr("Сообщение недоступно") : row.replyText
-                                    textFormat: Text.PlainText
-                                    font.pixelSize: 13
-                                    font.italic: row.replyText === "\u0001"
-                                    opacity: 0.8
-                                    elide: Text.ElideRight
-                                    maximumLineCount: 1
+                                ColumnLayout {
+                                    id: quote
+
+                                    anchors.fill: parent
+                                    anchors.margins: 4
+                                    anchors.leftMargin: 10
+                                    spacing: 0
+
+                                    Label {
+                                        id: quoteName
+                                        Layout.fillWidth: true
+                                        visible: row.replyText !== "\u0001"
+                                        text: page.quoteAuthor(row.replyAuthor)
+                                        textFormat: Text.PlainText
+                                        color: Material.accent
+                                        font.pixelSize: 12
+                                        elide: Text.ElideRight
+                                    }
+                                    Label {
+                                        id: quoteBody
+                                        Layout.fillWidth: true
+                                        text: row.replyText === "\u0001" ? qsTr("Сообщение недоступно") : row.replyText
+                                        textFormat: Text.PlainText
+                                        font.pixelSize: 13
+                                        font.italic: row.replyText === "\u0001"
+                                        opacity: 0.8
+                                        elide: Text.ElideRight
+                                        maximumLineCount: 1
+                                    }
                                 }
-                            }
-                            TapHandler {
-                                onTapped: page.jumpTo(row.replyId)
+                                TapHandler {
+                                    onTapped: page.jumpTo(row.replyId)
+                                }
                             }
                         }
 
                         // Карточка человека. Проверить её нечем: показываем
                         // отпечаток — единственное, что можно сверить голосом.
-                        ColumnLayout {
+                        Loader {
                             Layout.fillWidth: true
-                            visible: row.card !== ""
+                            active: row.card !== ""
+                            visible: active
+
+                            sourceComponent: ColumnLayout {
                             spacing: 0
 
                             Label {
@@ -722,6 +738,7 @@ Page {
                                 visible: row.card.split("\n")[2] === "1" && row.card.split("\n")[4] !== ""
                                 text: qsTr("Открыть переписку")
                                 onClicked: page.chatRequested(row.card.split("\n")[4])
+                            }
                             }
                         }
 
@@ -775,14 +792,18 @@ Page {
                         }
 
                         // Слова ядра: не «удалили» и не «подделка».
-                        Label {
+                        Loader {
                             Layout.fillWidth: true
-                            visible: row.outside && page.channels !== null
-                            text: page.channels !== null ? page.channels.notInChannelText : ""
-                            textFormat: Text.PlainText
-                            wrapMode: Text.Wrap
-                            color: Material.color(Material.Orange)
-                            font.pixelSize: 11
+                            active: row.outside && page.channels !== null
+                            visible: active
+
+                            sourceComponent: Label {
+                                text: page.channels !== null ? page.channels.notInChannelText : ""
+                                textFormat: Text.PlainText
+                                wrapMode: Text.Wrap
+                                color: Material.color(Material.Orange)
+                                font.pixelSize: 11
+                            }
                         }
 
                         Flow {

@@ -312,7 +312,8 @@ ApplicationWindow {
         id: sweep
 
         PauseAnimation { duration: 2000 }
-        ScriptAction { script: { frames.times = []; frames.start() } }
+        // Как при настоящей прокрутке пальцем: список к концу не тянется.
+        ScriptAction { script: { chatPage.view.pinned = false; frames.times = []; frames.start() } }
         NumberAnimation {
             target: chatPage.view; property: "contentY"
             to: chatPage.view.originY; duration: Session.benchMs

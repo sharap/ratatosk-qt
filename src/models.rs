@@ -872,6 +872,14 @@ struct MessageRow {
     reply: Option<Option<(String, String)>>,
 }
 
+impl MessageRow {
+    /// Показывалась бы строка так же. У сообщения ядра сравнения нет —
+    /// сравниваем его запись целиком: статус, правка, реакции, файлы.
+    fn same_as(&self, other: &Self) -> bool {
+        self.reply == other.reply && format!("{:?}", self.raw) == format!("{:?}", other.raw)
+    }
+}
+
 #[derive(Default)]
 pub struct MessageListModelRust {
     chat_id: QString,
@@ -946,7 +954,12 @@ fn quote_of(message: &FfiMessage) -> (String, String) {
     (author, text)
 }
 
-fn build_rows(messages: Vec<FfiMessage>) -> Vec<MessageRow> {
+/// Строит строки. `known` — уже показанные: разметка сообщения, чей текст
+/// не менялся, берётся у них, а не разбирается заново. Перечитывание идёт
+/// на каждое событие, и в длинной переписке разбор всех сообщений подряд
+/// на слабой машине заметен.
+fn build_rows(messages: Vec<FfiMessage>, known: &[MessageRow]) -> Vec<MessageRow> {
+    let known: HashMap<&[u8], &MessageRow> = known.iter().map(|row| (row.raw.msg_id.as_slice(), row)).collect();
     let quotes: HashMap<Vec<u8>, (String, String)> = messages
         .iter()
         .filter(|message| messages.iter().any(|other| other.reply_to.as_ref() == Some(&message.msg_id)))
@@ -961,13 +974,16 @@ fn build_rows(messages: Vec<FfiMessage>) -> Vec<MessageRow> {
                     data::message(id).map(|message| quote_of(&message))
                 })
             });
+            let (html, html_open) = match known.get(raw.msg_id.as_slice()).filter(|old| old.raw.body == raw.body) {
+                Some(old) => (old.html.clone(), old.html_open.clone()),
+                None => (
+                    markup::to_html(&raw.body, false),
+                    if markup::has_spoiler(&raw.body) { markup::to_html(&raw.body, true) } else { String::new() },
+                ),
+            };
             MessageRow {
-                html: markup::to_html(&raw.body, false),
-                html_open: if markup::has_spoiler(&raw.body) {
-                    markup::to_html(&raw.body, true)
-                } else {
-                    String::new()
-                },
+                html,
+                html_open,
                 reactions: reaction_chips(&raw),
                 reply,
                 raw,
@@ -1121,8 +1137,14 @@ impl qobject::MessageListModel {
         verdict(data::forward_messages(to_chat, vec![id]))
     }
 
-    pub fn refresh(self: Pin<&mut Self>) {
-        self.reload();
+    /// Перечитать по просьбе окна. В отличие от перечитывания по событию,
+    /// объявляет изменёнными все строки: зовут его как раз тогда, когда
+    /// сменилось то, чего в записи сообщения нет (контакт из карточки
+    /// добавлен, файл принят).
+    pub fn refresh(mut self: Pin<&mut Self>) {
+        self.as_mut().reload();
+        let count = self.rows.len();
+        self.touch(0, count.saturating_sub(1));
     }
 
     pub fn load_older(mut self: Pin<&mut Self>) {
@@ -1142,15 +1164,20 @@ impl qobject::MessageListModel {
             // значит «листать не от чего».
             return self.set_at_start(true);
         }
-        let mut rows = build_rows(older);
+        let mut rows = build_rows(older, &[]);
+        let inserted = rows.len();
         let parent = QModelIndex::default();
         unsafe {
-            self.as_mut().begin_insert_rows(&parent, 0, rows.len() as i32 - 1);
+            self.as_mut().begin_insert_rows(&parent, 0, inserted as i32 - 1);
             rows.append(&mut self.as_mut().rust_mut().rows);
             self.as_mut().rust_mut().rows = rows;
             self.as_mut().end_insert_rows();
         }
-        self.touch_all();
+        // Сменилась одна строка — прежняя первая: у неё теперь есть сосед
+        // сверху (граница дня, «первое в серии»). Остальных не трогаем:
+        // объявить изменёнными все — значит заново разложить текст во всех
+        // строках на экране посреди прокрутки.
+        self.touch(inserted, inserted);
     }
 
     pub fn mark_read(mut self: Pin<&mut Self>) {
@@ -1172,15 +1199,15 @@ impl qobject::MessageListModel {
         self.rows.iter().position(|row| row.raw.msg_id == id).map_or(-1, |at| at as i32)
     }
 
-    /// Говорит списку, что строки могли смениться: статус, правка, реакции,
-    /// а у соседей — «первое в серии» и граница дня.
-    fn touch_all(mut self: Pin<&mut Self>) {
-        if self.rows.is_empty() {
+    /// Говорит списку, что строки с `from` по `to` сменились: статус,
+    /// правка, реакции, а у соседа — «первое в серии» и граница дня.
+    fn touch(mut self: Pin<&mut Self>, from: usize, to: usize) {
+        if from >= self.rows.len() {
             return;
         }
         let parent = QModelIndex::default();
-        let first = self.index(0, 0, &parent);
-        let last = self.index(self.rows.len() as i32 - 1, 0, &parent);
+        let first = self.index(from as i32, 0, &parent);
+        let last = self.index(to.min(self.rows.len() - 1) as i32, 0, &parent);
         self.as_mut().data_changed(&first, &last, &QVector::<i32>::default());
     }
 
@@ -1192,8 +1219,11 @@ impl qobject::MessageListModel {
         // Столько же, сколько показано: список не сжимается, пока человек
         // листает историю, и удалённое действительно исчезает.
         let limit = self.rows.len().max(FIRST_PAGE);
-        let mut fresh = build_rows(data::messages(&chat, limit as u32));
+        let mut fresh = build_rows(data::messages(&chat, limit as u32), &self.rows);
         let parent = QModelIndex::default();
+        // Что сменилось на самом деле: объявлять изменёнными все строки
+        // на каждое событие — значит заново раскладывать текст на всём экране.
+        let mut touched: Vec<usize> = Vec::new();
 
         // Окно ядра считается от конца: с новым сообщением оно сдвигается,
         // и самое раннее из показанного может в него не попасть. Такие
@@ -1217,6 +1247,11 @@ impl qobject::MessageListModel {
                 self.as_mut().rust_mut().rows.remove(at);
                 self.as_mut().end_remove_rows();
             }
+            // Строка, вставшая на место удалённой, получила другого соседа.
+            for moved in touched.iter_mut().filter(|moved| **moved > at) {
+                *moved -= 1;
+            }
+            touched.push(at);
         }
 
         // Оставшееся должно лечь на свежее окно без перестановок: раннее,
@@ -1251,12 +1286,21 @@ impl qobject::MessageListModel {
                 self.as_mut().rust_mut().rows = earlier;
                 self.as_mut().end_insert_rows();
             }
+            for moved in &mut touched {
+                *moved += lead;
+            }
+            touched.push(lead);
         }
         let known = self.rows.len();
         // Откуда в списке начинается то, что покрыто свежим окном.
         let start = kept + lead;
         let added = fresh.split_off(known - start);
-        for (old, new) in self.as_mut().rust_mut().rows[start..].iter_mut().zip(fresh) {
+        for (offset, (old, new)) in self.as_mut().rust_mut().rows[start..].iter_mut().zip(fresh).enumerate() {
+            if !old.same_as(&new) {
+                // И следующая: «первое в серии» и граница дня у неё зависят
+                // от этой.
+                touched.extend([start + offset, start + offset + 1]);
+            }
             *old = new;
         }
         if !added.is_empty() {
@@ -1266,7 +1310,11 @@ impl qobject::MessageListModel {
                 self.as_mut().end_insert_rows();
             }
         }
-        self.touch_all();
+        touched.sort_unstable();
+        touched.dedup();
+        for at in touched {
+            self.as_mut().touch(at, at);
+        }
     }
 
     pub fn data(&self, index: &QModelIndex, role: i32) -> QVariant {
