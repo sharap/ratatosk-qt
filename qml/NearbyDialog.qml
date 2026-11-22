@@ -42,6 +42,19 @@ Dialog {
     readonly property var found: (peers ? nearby.peersFound : nearby.relaysFound).split("\n").filter(line => line !== "")
     readonly property var chosen: found.map(line => line.split("\t")[0])
         .filter(address => marked[address] === true && existingBare.indexOf(bare(address)) < 0)
+    // Tor включён: и поход за реле, и их проверка идут через него.
+    readonly property bool throughTor: !peers && transports.torEnabled
+    // И сами сообщения пойдут на реле через Tor: тогда «поближе» ничего
+    // не значит — реле видит выход Tor, а не вас, и путь до него один
+    // и тот же, где бы оно ни стояло.
+    readonly property bool hidden: throughTor && !nostr.direct
+    function askRelays() {
+        // Через Tor свою страну не называем вовсе: незачем.
+        if (hidden)
+            nearby.lookRelaysIn("")
+        else
+            nearby.lookRelays()
+    }
     // Tor выключен — реле придётся спрашивать напрямую.
     readonly property bool goesDirect: !peers && !transports.torEnabled && !nostr.direct
 
@@ -86,7 +99,7 @@ Dialog {
     width: Math.min(parent.width - 32, 520)
     height: Math.min(parent.height - 32, implicitHeight)
     modal: true
-    title: peers ? qsTr("Узлы меша поближе") : qsTr("Реле поближе")
+    title: peers ? qsTr("Узлы меша поближе") : hidden ? qsTr("Подбор реле") : qsTr("Реле поближе")
 
     contentItem: Flickable {
         clip: true
@@ -119,6 +132,15 @@ Dialog {
                 visible: !dialog.peers && dialog.stage === "idle"
                 text: dialog.nearby.relayNotice
             }
+            // Tor меняет и срок, и смысл подбора — сказать до нажатия.
+            Note {
+                visible: dialog.throughTor && (dialog.stage === "idle" || dialog.stage === "refused")
+                opacity: 1
+                text: (dialog.hidden
+                    ? qsTr("Tor включён, и на реле вы будете ходить через него. Реле увидит выход Tor, а не ваш адрес, поэтому выбирать реле в своей стране незачем — ищем где угодно.")
+                    : qsTr("Tor включён: вопрос про реле и проверка каждого идут через него."))
+                    + " " + qsTr("Через Tor это заметно дольше, и часть реле не успевает ответить в срок — подборка может выйти короткой или пустой. Тогда повторите или назовите реле сами в «Изменить реле».")
+            }
 
             // --- Идёт поход -----------------------------------------------------
             RowLayout {
@@ -135,7 +157,8 @@ Dialog {
                     opacity: 1
                     text: dialog.peers ? qsTr("Идём за списком — это не быстро")
                         : dialog.stage === "wider" ? qsTr("В ваших краях годных не нашлось — ищем шире…")
-                            : qsTr("Спрашиваем про реле в ваших краях и проверяем каждое…")
+                            : dialog.throughTor ? qsTr("Спрашиваем про реле и проверяем каждое через Tor — это может занять минуту и больше…")
+                                : qsTr("Спрашиваем про реле и проверяем каждое…")
                 }
             }
 
@@ -231,6 +254,7 @@ Dialog {
 
                 Note {
                     opacity: 1
+                    visible: !dialog.hidden
                     text: qsTr("Можно поискать в другой части света: страна берётся из языка системы и может не совпадать с тем, где вы сейчас.")
                 }
                 Flow {
@@ -264,7 +288,8 @@ Dialog {
                 opacity: 1
                 text: dialog.peers
                     ? qsTr("Узлы в %1. Отмечены до трёх разных владельцев — этого хватает.").arg(dialog.nearby.peersCountry)
-                    : qsTr("Реле поближе, ближние первыми:")
+                    : dialog.hidden ? qsTr("Реле, ответившие через Tor; быстрые первыми:")
+                        : qsTr("Реле поближе, ближние первыми:")
             }
             Repeater {
                 model: dialog.stage === "found" ? dialog.found : []
@@ -299,7 +324,8 @@ Dialog {
                 visible: dialog.stage === "found"
                 text: dialog.peers
                     ? qsTr("Список — предложение: пока вы не выбрали, ничего не включается. Задержка видна после включения узла: до соединения её нечем измерить.")
-                    : qsTr("Время — это ответ вашему устройству: каждое реле мы спросили сами. Они отвечают и не просят ни входа, ни денег. Возьмёт ли реле ваши сообщения, честно покажет первая отправка — если нет, оно само погаснет в списке.")
+                    : (dialog.throughTor ? qsTr("Время мерилось через Tor: это длина пути через него, а не близость реле.") + " " : "")
+                        + qsTr("Время — это ответ вашему устройству: каждое реле мы спросили сами. Они отвечают и не просят ни входа, ни денег. Возьмёт ли реле ваши сообщения, честно покажет первая отправка — если нет, оно само погаснет в списке.")
             }
 
             // --- Цена включения — до нажатия, словами ядра ---------------------
@@ -342,7 +368,7 @@ Dialog {
             flat: true
             visible: !dialog.peers && (dialog.stage === "idle" || dialog.stage === "refused")
             text: dialog.stage === "idle" ? qsTr("Спросить") : qsTr("Повторить")
-            onClicked: dialog.nearby.lookRelays()
+            onClicked: dialog.askRelays()
         }
         Button {
             flat: true
