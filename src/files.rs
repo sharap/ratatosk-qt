@@ -177,7 +177,7 @@ fn id(file_id: &QString) -> Option<Vec<u8>> {
 }
 
 /// Путь из того, что дало окно: адрес `file:` или обычный путь.
-fn local_path(text: &str) -> PathBuf {
+pub fn local_path(text: &str) -> PathBuf {
     let path = text.trim();
     match path.strip_prefix("file://") {
         Some(rest) => PathBuf::from(percent_decode(rest)),

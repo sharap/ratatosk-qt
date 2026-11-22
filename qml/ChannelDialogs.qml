@@ -175,7 +175,7 @@ Item {
                 }
                 // Ссылку канала показывают кодом на его странице.
                 ScanButton {
-                    visible: host !== null && host.canScan === true && subscribeDialog.stage === "link"
+                    visible: host !== null && host.scanFile !== undefined && subscribeDialog.stage === "link"
                     onScanned: text => {
                         link.text = text
                         subscribeDialog.stage = "link"

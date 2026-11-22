@@ -179,8 +179,39 @@ ApplicationWindow {
     // Грузится по первой просьбе, а не при запуске: вместе с ним
     // поднимается Qt Multimedia. Есть ли модуль вообще, узнаём сразу —
     // пустой пробой, — чтобы не показывать кнопку, которая не сработает.
-    readonly property bool canScan: scanProbe.status === Loader.Ready
+    //
+    // Камера есть, когда собрано с Qt Multimedia **и** он видит хотя бы
+    // одну: на PinePhone сегодня не видит ни одной, и кнопок камеры там
+    // нет — появятся сами, если это починят в системе.
+    readonly property bool hasCamera: scanProbe.status === Loader.Ready && scanProbe.item.cameras > 0
+    readonly property bool canScan: hasCamera
     property var scanDone: null
+
+    // Код с картинки: снимок или скриншот выбирает человек.
+    function scanFile(done) {
+        scanDone = done
+        scanFileLoader.active = true
+        scanFileLoader.item.open()
+    }
+    Scanner { id: fileReader }
+    Loader {
+        id: scanFileLoader
+
+        active: false
+        source: "QrFilePicker.qml"
+    }
+    Connections {
+        target: scanFileLoader.item
+        function onAccepted() {
+            const file = scanFileLoader.item.selectedFile.toString()
+            const text = fileReader.decodeFile(file)
+            if (text === "")
+                root.toast(fileReader.fileTrouble(file))
+            else if (root.scanDone !== null)
+                root.scanDone(text)
+            root.scanDone = null
+        }
+    }
 
     function scanQr(done) {
         scanDone = done

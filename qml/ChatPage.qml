@@ -133,8 +133,6 @@ Page {
             Qt.callLater(() => recorderLoader.active = false)
         }
     }
-    // Слабое видеоядро (PinePhone): запись видео ему не по силам.
-    readonly property bool weak: GraphicsInfo.api === GraphicsInfo.OpenGL && GraphicsInfo.majorVersion < 3
     function startVideo() {
         if (videoLoader.item === null)
             return tell(qsTr("Записывать нечем: в системе нет модуля Qt Multimedia"))
@@ -1640,11 +1638,12 @@ Page {
                     }
                 }
                 // Пока писать нечего, на месте отправки — запись: кружочек
-                // (там, где его потянет машина) и голос.
+                // (там, где приложению доступна камера) и голос.
                 ToolButton {
                     visible: page.voice !== null && page.voice.available && page.editId === ""
                         && input.text.trim() === "" && page.pending.length === 0
-                        && !page.weak && videoLoader.item !== null
+                        && videoLoader.item !== null && page.Window.window !== null
+                        && page.Window.window.hasCamera === true
                     text: "🎥"
                     font.pixelSize: 18
                     focusPolicy: Qt.NoFocus

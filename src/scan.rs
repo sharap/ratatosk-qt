@@ -1,8 +1,8 @@
-//! Чтение QR-кода с кадра камеры.
+//! Чтение QR-кода с кадра камеры или с картинки (снимок, скриншот).
 //!
-//! Камеру держит окно (Qt Multimedia), сюда приходит готовый кадр.
-//! Распознаёт `rqrr` — на этом же устройстве: кадр никуда не уходит
-//! и нигде не сохраняется.
+//! Камеру держит окно (Qt Multimedia), сюда приходит готовый кадр;
+//! картинку человек выбирает сам. Распознаёт `rqrr` — на этом же
+//! устройстве: ни кадр, ни картинка никуда не уходят и не сохраняются.
 
 #[cxx_qt::bridge]
 pub mod qobject {
@@ -21,10 +21,21 @@ pub mod qobject {
         /// Текст первого QR-кода на кадре; пусто — кода не видно.
         #[qinvokable]
         fn decode(self: &Scanner, frame: &QImage) -> QString;
+
+        /// То же для картинки из файла (путь или `file://`). Пусто — кода
+        /// не нашлось либо файл не картинка: причину говорит `fileTrouble`.
+        #[qinvokable]
+        #[cxx_name = "decodeFile"]
+        fn decode_file(self: &Scanner, path: &QString) -> QString;
+
+        /// Почему последняя картинка не прочиталась — словами для человека.
+        #[qinvokable]
+        #[cxx_name = "fileTrouble"]
+        fn file_trouble(self: &Scanner, path: &QString) -> QString;
     }
 }
 
-use cxx_qt_lib::{QImage, QString};
+use cxx_qt_lib::{QImage, QString, TransformationMode};
 
 #[derive(Default)]
 pub struct ScannerRust;
@@ -37,23 +48,73 @@ const MAX_SIDE: i32 = 1024;
 /// в код, — карточка контакта со всеми адресами, и она заметно короче.
 const MAX_TEXT: usize = 4096;
 
+/// Картинку тяжелее не читаем: снимок камеры телефона в это укладывается.
+const MAX_FILE_BYTES: u64 = 40 * 1024 * 1024;
+
+/// До каких размеров уменьшаем картинку перед разбором, по очереди.
+/// Код на снимке бывает и во весь кадр, и в углу: мелкому нужна картинка
+/// покрупнее, а крупный на большой картинке распознаётся хуже и дольше.
+const FILE_SIDES: [i32; 3] = [1024, 640, 400];
+
 impl qobject::Scanner {
     pub fn decode(&self, frame: &QImage) -> QString {
-        let (width, height) = (frame.width(), frame.height());
-        if frame.is_null() || width < 21 || height < 21 || width > MAX_SIDE || height > MAX_SIDE {
-            return QString::default();
-        }
-        // Яркость точки — по одной на вызов: кадр маленький, а доступа
-        // к памяти картинки привязка не даёт.
-        let (width, height) = (width as usize, height as usize);
-        let mut luma = vec![0u8; width * height];
-        for y in 0..height {
-            for x in 0..width {
-                luma[y * width + x] = frame.pixel_color(x as i32, y as i32).lightness().clamp(0, 255) as u8;
-            }
-        }
-        QString::from(&read_code(&luma, width, height).unwrap_or_default())
+        QString::from(&read_image(frame).unwrap_or_default())
     }
+
+    pub fn decode_file(&self, path: &QString) -> QString {
+        QString::from(&read_file(&path.to_string()).unwrap_or_default())
+    }
+
+    pub fn file_trouble(&self, path: &QString) -> QString {
+        QString::from(read_file(&path.to_string()).err().unwrap_or_default())
+    }
+}
+
+/// Код с кадра или картинки; `None` — кода не видно.
+fn read_image(image: &QImage) -> Option<String> {
+    let (width, height) = (image.width(), image.height());
+    if image.is_null() || width < 21 || height < 21 || width > MAX_SIDE || height > MAX_SIDE {
+        return None;
+    }
+    // Яркость точки — по одной на вызов: картинка маленькая, а доступа
+    // к её памяти привязка не даёт.
+    let (width, height) = (width as usize, height as usize);
+    let mut luma = vec![0u8; width * height];
+    for y in 0..height {
+        for x in 0..width {
+            luma[y * width + x] = image.pixel_color(x as i32, y as i32).lightness().clamp(0, 255) as u8;
+        }
+    }
+    read_code(&luma, width, height)
+}
+
+/// Код с картинки из файла, либо слова о том, почему его нет.
+fn read_file(path: &str) -> Result<String, &'static str> {
+    let path = std::path::PathBuf::from(crate::files::local_path(path));
+    let size = std::fs::metadata(&path).map_err(|_| "Файл не прочитался")?.len();
+    if size > MAX_FILE_BYTES {
+        return Err("Картинка слишком большая");
+    }
+    let bytes = std::fs::read(&path).map_err(|_| "Файл не прочитался")?;
+    let image = QImage::from_data(&bytes, None).filter(|image| !image.is_null()).ok_or("Это не картинка")?;
+    let longest = image.width().max(image.height());
+    for side in FILE_SIDES {
+        // Больше, чем есть, не растягиваем: мелкую картинку читаем как есть.
+        let found = if longest <= side {
+            read_image(&image)
+        } else if image.width() >= image.height() {
+            read_image(&image.scaled_to_width(side, TransformationMode::SmoothTransformation))
+        } else {
+            read_image(&image.scaled_to_height(side, TransformationMode::SmoothTransformation))
+        };
+        if let Some(text) = found {
+            return Ok(text);
+        }
+        if longest <= side {
+            break;
+        }
+    }
+    Err("QR-код на картинке не найден")
 }
 
 /// Первый читаемый код на картинке в градациях серого.
@@ -99,6 +160,50 @@ mod tests {
         let text = "ratatosk:contact?ik=8HDG761GBCM885CSV7XNGRDS&lan=192.168.1.20:40123&name=%D0%90%D0%BB%D0%B8%D1%81%D0%B0";
         let (luma, side) = picture(text, 4);
         assert_eq!(read_code(&luma, side, side).as_deref(), Some(text));
+    }
+
+    /// Картинка-файл: серый PGM — его Qt читает без дополнительных модулей.
+    fn pgm(luma: &[u8], side: usize, name: &str) -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(format!("ratatosk-scan-{}-{name}", std::process::id()));
+        let mut bytes = format!("P5\n{side} {side}\n255\n").into_bytes();
+        bytes.extend_from_slice(luma);
+        std::fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    #[test]
+    fn reads_a_code_from_a_picture_file_small_or_large() {
+        let text = "ratatosk:channel?id=3F9A&title=%D0%9D%D0%BE%D0%B2%D0%BE%D1%81%D1%82%D0%B8";
+        // Скриншот: код во всю картинку, читается как есть.
+        let (luma, side) = picture(text, 4);
+        let small = pgm(&luma, side, "small.pgm");
+        assert_eq!(super::read_file(&small.to_string_lossy()).as_deref(), Ok(text));
+        // И адресом, как его отдаёт окно выбора файла.
+        assert_eq!(super::read_file(&format!("file://{}", small.display())).as_deref(), Ok(text));
+
+        // Снимок: картинка больше предела разбора — уменьшается.
+        let (luma, side) = picture(text, 40);
+        assert!(side as i32 > super::MAX_SIDE, "{side}");
+        let large = pgm(&luma, side, "large.pgm");
+        assert_eq!(super::read_file(&large.to_string_lossy()).as_deref(), Ok(text));
+
+        for path in [small, large] {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
+    #[test]
+    fn a_picture_without_a_code_says_why() {
+        let blank = pgm(&vec![255u8; 200 * 200], 200, "blank.pgm");
+        assert_eq!(super::read_file(&blank.to_string_lossy()), Err("QR-код на картинке не найден"));
+        let _ = std::fs::remove_file(blank);
+
+        let text_file = std::env::temp_dir().join(format!("ratatosk-scan-{}-note.txt", std::process::id()));
+        std::fs::write(&text_file, "не картинка").unwrap();
+        assert_eq!(super::read_file(&text_file.to_string_lossy()), Err("Это не картинка"));
+        let _ = std::fs::remove_file(text_file);
+
+        assert_eq!(super::read_file("/нет/такого/файла.png"), Err("Файл не прочитался"));
     }
 
     #[test]

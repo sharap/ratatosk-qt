@@ -40,6 +40,7 @@ fn main() {
                 "qml/QrScanner.qml",
                 "qml/ScanButton.qml",
                 "qml/QrScannerProbe.qml",
+                "qml/QrFilePicker.qml",
                 "qml/VideoRecorder.qml",
             ]),
     )
