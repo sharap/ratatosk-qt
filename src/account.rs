@@ -41,8 +41,10 @@ pub fn root() -> PathBuf {
     if let Some(root) = std::env::var_os("RATATOSK_QT_ROOT") {
         return PathBuf::from(root);
     }
+    // На Windows ни XDG, ни HOME нет: данные программ лежат в %APPDATA%.
     let data = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
+        .or_else(|| if cfg!(windows) { std::env::var_os("APPDATA").map(PathBuf::from) } else { None })
         .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")))
         .unwrap_or_else(|| PathBuf::from("."));
     data.join("ratatosk-qt-spike")

@@ -144,6 +144,7 @@ cargo run --no-default-features --features tor,mail   # или выборочн�
 | `tools/package-deb.sh` | `.deb` для этой системы | Debian, Ubuntu |
 | `tools/package-deb-chroot.sh` | `.deb` для Debian 12 | любой Linux |
 | `tools/package-pmos.sh` | `.apk` и подпакет с правилами фаервола | телефон с postmarketOS |
+| `tools/package-windows.sh` | папка и `.zip` для Windows (проба) | Fedora с MinGW |
 
 Пакет привязан к Qt той системы, где собран: rpm с Fedora 44 не встанет
 на Fedora 42, и наоборот. Deb, собранный на Debian 12 (Qt 6.4.2),
@@ -171,7 +172,22 @@ DEBIAN_MIRROR=file:///путь/к/зеркалу tools/package-deb-chroot.sh   #
 opt-level = 2
 ```
 
-Раскладку файлов по каталогам для всех трёх пакетов делает один
+**Windows.** Пока проба: кросс-сборка MinGW на Linux, только локальная
+сеть (остальные дороги под Windows не проверены, Bluetooth там нет вовсе).
+Выходит папка с `ratatosk-qt.exe`, библиотеками Qt и модулями QML — её
+можно запускать как есть — и она же архивом. Проверено в Wine: обмен
+сообщениями по локальной сети и окно; на настоящей Windows не запускалось.
+Уведомлений, связки ключей и записи голоса там ещё нет: они сделаны через
+утилиты Linux.
+
+```sh
+sudo dnf install mingw64-gcc-c++ mingw64-qt6-qtbase mingw64-qt6-qtdeclarative \
+    mingw64-qt6-qtmultimedia mingw64-qt6-qtimageformats mingw64-qt6-qtsvg
+rustup target add x86_64-pc-windows-gnu
+tools/package-windows.sh
+```
+
+Раскладку файлов по каталогам для rpm, deb и apk делает один
 `packaging/stage.sh`; версия берётся из `Cargo.toml`.
 
 ## Фаервол и локальная сеть
@@ -334,7 +350,8 @@ RATATOSK_QT_ROOT=/tmp/a RATATOSK_QT_SHOT=/tmp/shot.png RATATOSK_QT_WIDTH=400 \
 - выбора глубины истории при заведении канала;
 - листания истории и поиска на втором экране;
 - английского перевода (строки уже обёрнуты в `qsTr`);
-- сборки под Windows и macOS.
+- полной сборки под Windows (есть проба с локальной сетью) и сборки
+  под macOS.
 
 ## Лицензия
 

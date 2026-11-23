@@ -1,5 +1,9 @@
 //! Проба интерфейса Ratatosk на Qt Quick с моделями на Rust.
 
+// На Windows программа без этого открывает рядом чёрное окно консоли.
+// Только в выпускной сборке: при отладке вывод в консоль нужен.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod account;
 mod app;
 mod avatars;
