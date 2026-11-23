@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls.Material
 import QtQuick.Layouts
 import chat.ratatosk.qt
+import QtQuick.Templates as T
 
 // Почтовый ящик: завести новый на chatmail-сервере или задать свой.
 Dialog {
@@ -21,7 +22,7 @@ Dialog {
         return /^[0-9]+$/.test(text) && value >= 1 && value <= 65535
     }
 
-    parent: Overlay.overlay
+    parent: T.Overlay.overlay
     anchors.centerIn: parent
     width: Math.min(parent.width - 32, 460)
     height: Math.min(parent.height - 32, implicitHeight)

@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls.Material
 import QtQuick.Layouts
+import QtQuick.Templates as T
 
 // Список строк: пиры меша, реле nostr. `apply` получает текст и отвечает
 // пустой строкой или тем, что в нём не подошло, — тогда окно не закрывается.
@@ -11,7 +12,7 @@ Dialog {
     property string lines: ""
     property var apply: null
 
-    parent: Overlay.overlay
+    parent: T.Overlay.overlay
     anchors.centerIn: parent
     width: Math.min(parent.width - 32, 480)
     modal: true

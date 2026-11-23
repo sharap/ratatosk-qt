@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls.Material
 import QtQuick.Layouts
 import chat.ratatosk.qt
+import QtQuick.Templates as T
 
 // Профиль: как меня видят другие и чем со мной связаться.
 DetailPage {
@@ -163,7 +164,7 @@ DetailPage {
     Dialog {
         id: qrDialog
 
-        parent: Overlay.overlay
+        parent: T.Overlay.overlay
         anchors.centerIn: parent
         modal: true
         title: qsTr("Мой QR-код")
@@ -212,7 +213,7 @@ DetailPage {
     Dialog {
         id: rename
 
-        parent: Overlay.overlay
+        parent: T.Overlay.overlay
         anchors.centerIn: parent
         width: Math.min(parent.width - 32, 420)
         modal: true

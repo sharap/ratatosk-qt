@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls.Material
 import QtQuick.Layouts
 import chat.ratatosk.qt
+import QtQuick.Templates as T
 
 // Подбор узлов меша или реле nostr «поближе» — как помощник в приложении
 // для Android. Список приносится во время работы и ничего не включает:
@@ -94,7 +95,7 @@ Dialog {
     onStageChanged: if (stage === "found") suggest()
     onClosed: nearby.forget()
 
-    parent: Overlay.overlay
+    parent: T.Overlay.overlay
     anchors.centerIn: parent
     width: Math.min(parent.width - 32, 520)
     height: Math.min(parent.height - 32, implicitHeight)

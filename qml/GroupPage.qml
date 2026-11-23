@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls.Material
 import QtQuick.Layouts
 import chat.ratatosk.qt
+import QtQuick.Templates as T
 
 // О группе: название, картинка, состав и всё, что меняет состав.
 DetailPage {
@@ -196,7 +197,7 @@ DetailPage {
     Dialog {
         id: rename
 
-        parent: Overlay.overlay
+        parent: T.Overlay.overlay
         anchors.centerIn: parent
         width: Math.min(parent.width - 32, 420)
         modal: true
@@ -251,7 +252,7 @@ DetailPage {
         property string ik: ""
         property string name: ""
 
-        parent: Overlay.overlay
+        parent: T.Overlay.overlay
         anchors.centerIn: parent
         width: Math.min(parent.width - 32, 420)
         modal: true
@@ -287,7 +288,7 @@ DetailPage {
     Dialog {
         id: leave
 
-        parent: Overlay.overlay
+        parent: T.Overlay.overlay
         anchors.centerIn: parent
         width: Math.min(parent.width - 32, 420)
         modal: true
@@ -334,7 +335,7 @@ DetailPage {
     Dialog {
         id: clear
 
-        parent: Overlay.overlay
+        parent: T.Overlay.overlay
         anchors.centerIn: parent
         width: Math.min(parent.width - 32, 420)
         modal: true

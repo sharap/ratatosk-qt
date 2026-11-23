@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls.Material
 import QtQuick.Layouts
 import chat.ratatosk.qt
+import QtQuick.Templates as T
 
 // Войти как компаньон: этот компьютер становится вторым экраном телефона.
 Dialog {
@@ -10,7 +11,7 @@ Dialog {
     readonly property bool portOk: port.text === "" || (/^[0-9]+$/.test(port.text)
         && Number(port.text) >= 1 && Number(port.text) <= 65535)
 
-    parent: Overlay.overlay
+    parent: T.Overlay.overlay
     anchors.centerIn: parent
     width: Math.min(parent.width - 32, 480)
     height: Math.min(parent.height - 32, implicitHeight)

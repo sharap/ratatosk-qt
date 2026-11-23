@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls.Material
 import QtQuick.Layouts
 import chat.ratatosk.qt
+import QtQuick.Templates as T
 
 // Создание аккаунта. Показан, когда аккаунтов ещё нет или человек
 // попросил завести новый.
@@ -153,7 +154,7 @@ EntryPage {
     Dialog {
         id: noPin
 
-        parent: Overlay.overlay
+        parent: T.Overlay.overlay
         anchors.centerIn: parent
         width: Math.min(parent.width - 32, 420)
         modal: true

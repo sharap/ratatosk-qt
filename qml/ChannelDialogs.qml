@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls.Material
 import QtQuick.Layouts
 import chat.ratatosk.qt
+import QtQuick.Templates as T
 
 // Завести канал и подписаться на канал по ссылке.
 Item {
@@ -34,7 +35,7 @@ Item {
         // именем его заслоняло — окно не открывалось вовсе.
         property bool openKind: true
 
-        parent: Overlay.overlay
+        parent: T.Overlay.overlay
         anchors.centerIn: parent
         width: Math.min(parent.width - 32, 460)
         height: Math.min(parent.height - 32, implicitHeight)
@@ -139,7 +140,7 @@ Item {
             close()
         }
 
-        parent: Overlay.overlay
+        parent: T.Overlay.overlay
         anchors.centerIn: parent
         width: Math.min(parent.width - 32, 480)
         height: Math.min(parent.height - 32, implicitHeight)

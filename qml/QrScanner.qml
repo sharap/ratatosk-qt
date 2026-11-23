@@ -3,6 +3,7 @@ import QtQuick.Controls.Material
 import QtQuick.Layouts
 import QtMultimedia
 import chat.ratatosk.qt
+import QtQuick.Templates as T
 
 // Сканер QR-кода камерой. Грузится через Loader — см. Player.qml: без
 // модуля Qt Multimedia приложение обязано работать, просто без сканера.
@@ -29,7 +30,7 @@ Popup {
         open()
     }
 
-    parent: Overlay.overlay
+    parent: T.Overlay.overlay
     width: parent.width
     height: parent.height
     padding: 0

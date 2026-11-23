@@ -25,6 +25,7 @@ fn main() {
                 "qml/LinesDialog.qml",
                 "qml/QrCode.qml",
                 "qml/Attachment.qml",
+                "qml/Tinted.qml",
                 "qml/MediaViewer.qml",
                 "qml/Player.qml",
                 "qml/VideoViewer.qml",

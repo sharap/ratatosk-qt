@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls.Material
 import QtQuick.Layouts
 import chat.ratatosk.qt
+import QtQuick.Templates as T
 
 // Карточка контакта: кто это, сверен ли, и что с ним можно сделать.
 DetailPage {
@@ -206,7 +207,7 @@ DetailPage {
     Dialog {
         id: rename
 
-        parent: Overlay.overlay
+        parent: T.Overlay.overlay
         anchors.centerIn: parent
         width: Math.min(parent.width - 32, 420)
         modal: true
@@ -243,7 +244,7 @@ DetailPage {
     Dialog {
         id: revoke
 
-        parent: Overlay.overlay
+        parent: T.Overlay.overlay
         anchors.centerIn: parent
         width: Math.min(parent.width - 32, 420)
         modal: true
@@ -280,7 +281,7 @@ DetailPage {
     Dialog {
         id: clear
 
-        parent: Overlay.overlay
+        parent: T.Overlay.overlay
         anchors.centerIn: parent
         width: Math.min(parent.width - 32, 420)
         modal: true
@@ -315,7 +316,7 @@ DetailPage {
     Dialog {
         id: removal
 
-        parent: Overlay.overlay
+        parent: T.Overlay.overlay
         anchors.centerIn: parent
         width: Math.min(parent.width - 32, 420)
         modal: true

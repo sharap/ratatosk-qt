@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls.Material
 import QtQuick.Layouts
 import chat.ratatosk.qt
+import QtQuick.Templates as T
 
 ApplicationWindow {
     id: root
@@ -623,7 +624,7 @@ ApplicationWindow {
     Popup {
         id: toastBar
 
-        parent: Overlay.overlay
+        parent: T.Overlay.overlay
         x: (parent.width - width) / 2
         y: parent.height - height - 24
         width: Math.min(parent.width - 32, 520)
@@ -643,4 +644,5 @@ ApplicationWindow {
             wrapMode: Text.Wrap
         }
     }
+
 }

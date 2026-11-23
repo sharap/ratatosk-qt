@@ -3,6 +3,7 @@ import QtQuick.Controls.Material
 import QtQuick.Dialogs
 import QtQuick.Layouts
 import chat.ratatosk.qt
+import QtQuick.Templates as T
 
 // Резервная копия: сохранить архив, восстановить аккаунт из архива,
 // добавить контакты из архива. Окна живут здесь, а зовут их экраны.
@@ -53,7 +54,7 @@ Item {
         readonly property bool phraseOk: noPhrase.checked
             || (phrase.text !== "" && phrase.text === phraseAgain.text)
 
-        parent: Overlay.overlay
+        parent: T.Overlay.overlay
         anchors.centerIn: parent
         width: Math.min(parent.width - 32, 480)
         height: Math.min(parent.height - 32, implicitHeight)
@@ -225,7 +226,7 @@ Item {
         property string scope: ""
         property bool takesPhrase: true
 
-        parent: Overlay.overlay
+        parent: T.Overlay.overlay
         anchors.centerIn: parent
         width: Math.min(parent.width - 32, 460)
         modal: true
@@ -298,7 +299,7 @@ Item {
 
         property alias text: problemText.text
 
-        parent: Overlay.overlay
+        parent: T.Overlay.overlay
         anchors.centerIn: parent
         width: Math.min(parent.width - 32, 420)
         modal: true
@@ -323,7 +324,7 @@ Item {
 
         readonly property string state: flow.backup.state
 
-        parent: Overlay.overlay
+        parent: T.Overlay.overlay
         anchors.centerIn: parent
         width: Math.min(parent.width - 32, 480)
         height: Math.min(parent.height - 32, implicitHeight)

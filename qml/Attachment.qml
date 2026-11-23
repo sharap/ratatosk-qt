@@ -1,6 +1,5 @@
 import QtQuick
 import QtQuick.Controls.Material
-import QtQuick.Effects
 import QtQuick.Layouts
 import chat.ratatosk.qt
 
@@ -139,12 +138,11 @@ ColumnLayout {
                     fillMode: Image.Stretch
                     asynchronous: true
                 }
-                MultiEffect {
+                Tinted {
                     anchors.fill: parent
                     visible: wave.status === Image.Ready
-                    source: wave
-                    colorization: 1
-                    colorizationColor: Material.foreground
+                    source: wave.source
+                    color: Material.foreground
                     opacity: 0.45
                 }
                 // Сыгранная часть — только у записи, которая играет.
@@ -155,13 +153,12 @@ ColumnLayout {
                     active: att.mine
 
                     sourceComponent: Item {
-                        MultiEffect {
+                        Tinted {
                             width: wave.width
                             height: wave.height
                             visible: wave.status === Image.Ready
-                            source: wave
-                            colorization: 1
-                            colorizationColor: Material.accent
+                            source: wave.source
+                            color: Material.accent
                         }
                     }
                 }
@@ -314,13 +311,17 @@ ColumnLayout {
             active: shown
             visible: shown
 
-            sourceComponent: Button {
-                flat: true
-                focusPolicy: Qt.NoFocus
-                padding: 6
-                font.pixelSize: 13
-                text: act.text
-                onClicked: act.clicked()
+            // Обёртка названа явно: во встроенном компоненте Qt 6.4
+            // сама её не подставляет.
+            sourceComponent: Component {
+                Button {
+                    flat: true
+                    focusPolicy: Qt.NoFocus
+                    padding: 6
+                    font.pixelSize: 13
+                    text: act.text
+                    onClicked: act.clicked()
+                }
             }
         }
 

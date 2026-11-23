@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls.Material
 import QtQuick.Layouts
 import QtMultimedia
+import QtQuick.Templates as T
 
 // Запись видеосообщения (кружочка). Грузится через Loader — см. Player.qml.
 //
@@ -45,7 +46,7 @@ Popup {
             close()
     }
 
-    parent: Overlay.overlay
+    parent: T.Overlay.overlay
     width: parent.width
     height: parent.height
     padding: 0

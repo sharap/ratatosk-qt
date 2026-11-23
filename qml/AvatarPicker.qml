@@ -3,6 +3,7 @@ import QtQuick.Controls.Material
 import QtQuick.Dialogs
 import QtQuick.Layouts
 import chat.ratatosk.qt
+import QtQuick.Templates as T
 
 // Выбор картинки для лица: файл, квадратная рамка, сдвиг и масштаб.
 // Готовая картинка сохраняется во временный файл и отдаётся в `apply`,
@@ -51,7 +52,7 @@ Item {
     Dialog {
         id: crop
 
-        parent: Overlay.overlay
+        parent: T.Overlay.overlay
         anchors.centerIn: parent
         modal: true
         title: picker.title

@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls.Material
 import QtQuick.Layouts
 import chat.ratatosk.qt
+import QtQuick.Templates as T
 
 // О канале: порода, ссылка, раздача — у каждого читателя; заявки, впущенные,
 // права, цена слова и ключ — у владельца и тех, кому он это доверил.
@@ -512,7 +513,7 @@ DetailPage {
     Dialog {
         id: rename
 
-        parent: Overlay.overlay
+        parent: T.Overlay.overlay
         anchors.centerIn: parent
         width: Math.min(parent.width - 32, 420)
         modal: true
@@ -559,7 +560,7 @@ DetailPage {
             open()
         }
 
-        parent: Overlay.overlay
+        parent: T.Overlay.overlay
         anchors.centerIn: parent
         width: Math.min(parent.width - 32, 480)
         height: Math.min(parent.height - 32, implicitHeight)
@@ -686,7 +687,7 @@ DetailPage {
             open()
         }
 
-        parent: Overlay.overlay
+        parent: T.Overlay.overlay
         anchors.centerIn: parent
         width: Math.min(parent.width - 32, 460)
         height: Math.min(parent.height - 32, implicitHeight)
@@ -768,7 +769,7 @@ DetailPage {
     Dialog {
         id: pow
 
-        parent: Overlay.overlay
+        parent: T.Overlay.overlay
         anchors.centerIn: parent
         width: Math.min(parent.width - 32, 440)
         modal: true

@@ -66,9 +66,16 @@ Item {
         width: 22
         height: 22
         radius: 11
-        topRightRadius: leading ? 0 : 11
-        topLeftRadius: leading ? 11 : 0
         color: Material.accent
+
+        // Острый угол смотрит на край выделения. Отдельным квадратом, а не
+        // радиусом угла: радиусы по углам появились только в Qt 6.7.
+        Rectangle {
+            x: handle.leading ? parent.width - width : 0
+            width: 11
+            height: 11
+            color: parent.color
+        }
 
         // Не MouseArea: до неё касание не дойдёт — мышь из касания делается,
         // только если его никто не взял, а его берёт TapHandler поля.

@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls.Material
 import QtQuick.Layouts
 import chat.ratatosk.qt
+import QtQuick.Templates as T
 
 // Выбор аккаунта: список из реестра, новый, скрытый по PIN, удаление.
 EntryPage {
@@ -147,7 +148,7 @@ EntryPage {
         property string deviceId: ""
         property string label: ""
 
-        parent: Overlay.overlay
+        parent: T.Overlay.overlay
         anchors.centerIn: parent
         width: Math.min(parent.width - 32, 420)
         modal: true
@@ -182,7 +183,7 @@ EntryPage {
     Dialog {
         id: hidden
 
-        parent: Overlay.overlay
+        parent: T.Overlay.overlay
         anchors.centerIn: parent
         width: Math.min(parent.width - 32, 420)
         modal: true
@@ -230,7 +231,7 @@ EntryPage {
         property string label: ""
         property string refusal: ""
 
-        parent: Overlay.overlay
+        parent: T.Overlay.overlay
         anchors.centerIn: parent
         width: Math.min(parent.width - 32, 420)
         modal: true

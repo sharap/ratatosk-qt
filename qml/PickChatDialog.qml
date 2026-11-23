@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls.Material
 import QtQuick.Layouts
+import QtQuick.Templates as T
 
 // Выбор чата: куда переслать, с кем поделиться, кого пригласить.
 Dialog {
@@ -14,7 +15,7 @@ Dialog {
     property var hidden: []
     signal picked(string answer)
 
-    parent: Overlay.overlay
+    parent: T.Overlay.overlay
     anchors.centerIn: parent
     width: Math.min(parent.width - 32, 420)
     height: Math.min(parent.height - 64, 520)

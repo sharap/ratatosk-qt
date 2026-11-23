@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls.Material
 import QtQuick.Layouts
 import chat.ratatosk.qt
+import QtQuick.Templates as T
 
 // Сопряжённые устройства: вторые экраны этого аккаунта. Раздел настроек
 // полного клиента — у второго экрана своих сопряжений нет.
@@ -119,7 +120,7 @@ ColumnLayout {
     Dialog {
         id: naming
 
-        parent: Overlay.overlay
+        parent: T.Overlay.overlay
         anchors.centerIn: parent
         width: Math.min(parent.width - 32, 420)
         modal: true
@@ -173,7 +174,7 @@ ColumnLayout {
             section.pairing.finish(revoke)
         }
 
-        parent: Overlay.overlay
+        parent: T.Overlay.overlay
         anchors.centerIn: parent
         width: Math.min(parent.width - 32, 480)
         height: Math.min(parent.height - 32, implicitHeight)
@@ -265,7 +266,7 @@ ColumnLayout {
     Dialog {
         id: closing
 
-        parent: Overlay.overlay
+        parent: T.Overlay.overlay
         anchors.centerIn: parent
         width: Math.min(parent.width - 32, 440)
         modal: true
@@ -308,7 +309,7 @@ ColumnLayout {
         property string deviceId: ""
         property string label: ""
 
-        parent: Overlay.overlay
+        parent: T.Overlay.overlay
         anchors.centerIn: parent
         width: Math.min(parent.width - 32, 420)
         modal: true

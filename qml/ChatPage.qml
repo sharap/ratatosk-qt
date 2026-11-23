@@ -3,6 +3,7 @@ import QtQuick.Controls.Material
 import QtQuick.Dialogs
 import QtQuick.Layouts
 import chat.ratatosk.qt
+import QtQuick.Templates as T
 
 Page {
     id: page
@@ -1236,7 +1237,7 @@ Page {
             open()
         }
 
-        parent: Overlay.overlay
+        parent: T.Overlay.overlay
         anchors.centerIn: parent
         width: Math.min(parent.width - 32, 420)
         modal: true
@@ -1275,7 +1276,7 @@ Page {
 
         property string msgId: ""
 
-        parent: Overlay.overlay
+        parent: T.Overlay.overlay
         anchors.centerIn: parent
         width: Math.min(parent.width - 32, 420)
         height: Math.min(parent.height - 64, 520)
@@ -1327,7 +1328,7 @@ Page {
             open()
         }
 
-        parent: Overlay.overlay
+        parent: T.Overlay.overlay
         anchors.centerIn: parent
         width: Math.min(parent.width - 32, 460)
         modal: true

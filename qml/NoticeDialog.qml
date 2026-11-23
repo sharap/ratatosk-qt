@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls.Material
 import QtQuick.Layouts
+import QtQuick.Templates as T
 
 // Слова ядра перед действием: прочитать и подтвердить или отказаться.
 Dialog {
@@ -22,7 +23,7 @@ Dialog {
             open()
     }
 
-    parent: Overlay.overlay
+    parent: T.Overlay.overlay
     anchors.centerIn: parent
     width: Math.min(parent.width - 32, 440)
     modal: true

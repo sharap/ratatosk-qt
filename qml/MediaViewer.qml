@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls.Material
 import QtQuick.Layouts
+import QtQuick.Templates as T
 
 // Просмотр картинки поверх окна: масштаб колесом или щипком, сдвиг пальцем.
 Popup {
@@ -22,7 +23,7 @@ Popup {
         photo.scale = Math.max(0.2, Math.min(8, photo.scale * factor))
     }
 
-    parent: Overlay.overlay
+    parent: T.Overlay.overlay
     width: parent.width
     height: parent.height
     padding: 0
@@ -54,7 +55,8 @@ Popup {
             asynchronous: true
 
             DragHandler {}
-            PinchHandler { rotationAxis.enabled: false }
+            // Без поворота. Не `rotationAxis`: он появился только в Qt 6.5.
+            PinchHandler { minimumRotation: 0; maximumRotation: 0 }
         }
         Label {
             anchors.centerIn: parent

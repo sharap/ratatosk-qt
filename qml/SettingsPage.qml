@@ -3,6 +3,7 @@ import QtQuick.Controls.Material
 import QtQuick.Dialogs
 import QtQuick.Layouts
 import chat.ratatosk.qt
+import QtQuick.Templates as T
 
 // Настройки: ступени доставки, сообщения, уведомления, тема, аккаунт.
 DetailPage {
@@ -912,7 +913,7 @@ DetailPage {
     Dialog {
         id: lanWarning
 
-        parent: Overlay.overlay
+        parent: T.Overlay.overlay
         anchors.centerIn: parent
         width: Math.min(parent.width - 32, 420)
         modal: true
@@ -947,7 +948,7 @@ DetailPage {
     Dialog {
         id: mailRemoval
 
-        parent: Overlay.overlay
+        parent: T.Overlay.overlay
         anchors.centerIn: parent
         width: Math.min(parent.width - 32, 420)
         modal: true
@@ -1022,7 +1023,7 @@ DetailPage {
     Dialog {
         id: keyDialog
 
-        parent: Overlay.overlay
+        parent: T.Overlay.overlay
         anchors.centerIn: parent
         width: Math.min(parent.width - 32, 480)
         modal: true
