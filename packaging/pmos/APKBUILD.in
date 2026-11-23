@@ -1,0 +1,44 @@
+# Пакет Ratatosk (Qt) для postmarketOS и Alpine. Шаблон: версию вписывает
+# tools/package-pmos.sh, он же собирает приложение и зовёт abuild.
+#
+# Приложение собирается заранее, на самом телефоне, а сюда приходит уже
+# разложенным по каталогам (packaging/stage.sh): сборка с нуля идёт около
+# двух часов, и вести её внутри abuild незачем.
+# Maintainer: Ratatosk <noreply@ratatosk.invalid>
+pkgname=ratatosk-qt
+pkgver=@VERSION@
+pkgrel=0
+pkgdesc="Ratatosk — переписка без серверов (Qt)"
+url="https://ratatosk.invalid"
+arch="@ARCH@"
+license="GPL-3.0-only"
+# Библиотеки Qt abuild находит сам по бинарнику. Модули QML он не видит —
+# они грузятся по имени при запуске: QtQuick, Controls, Dialogs, Layouts
+# и labs.platform лежат в qt6-qtdeclarative, проигрывание — в
+# qt6-qtmultimedia. qt6-qtwayland — окно в Phosh, qt6-qtimageformats —
+# картинки WebP, ffmpeg — запись голосовых и подготовка видео к показу,
+# glib — gdbus (уведомления и экранная клавиатура), libsecret —
+# secret-tool (привязка аккаунта к устройству).
+depends="qt6-qtdeclarative qt6-qtmultimedia qt6-qtwayland qt6-qtimageformats ffmpeg glib libsecret"
+makedepends=""
+# Проверять нечего: тесты идут при сборке приложения. Бинарник уже без
+# отладочных сведений.
+options="!check !strip"
+# Правила фаервола — отдельным подпакетом, который apk ставит сам, если
+# в системе есть nftables (у postmarketOS — всегда): без них локальная
+# сеть не слышит соседей. После установки: rc-service nftables reload.
+subpackages="$pkgname-nftables:nftables:noarch"
+source="ratatosk-qt-stage.tar"
+builddir="$srcdir"
+
+package() {
+	mkdir -p "$pkgdir"
+	cp -a "$srcdir"/stage/. "$pkgdir"/
+}
+
+nftables() {
+	pkgdesc="$pkgdesc (правила фаервола для локальной сети)"
+	depends=""
+	install_if="$pkgname=$pkgver-r$pkgrel nftables"
+	amove etc/nftables.d/50_ratatosk-qt.nft
+}
