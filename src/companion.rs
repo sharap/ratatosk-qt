@@ -382,7 +382,7 @@ fn contact_of(chat: FfiCompanionChat) -> FfiContact {
         nostr_relays: Vec::new(),
         card_version: 0,
         added_ms: chat.last_ms,
-        reachability: FfiReachability { rungs: Vec::new(), route: None, rising: None },
+        reachability: FfiReachability { rungs: Vec::new(), route: None, rising: None, waiting_notice: ratatosk_ffi::waiting_notice() },
         direct_channel: None,
         anomalies: FfiAnomalies { unknown_session: 0, bad_tag: 0, malformed: 0, handshake_replay: 0, total: 0 },
     }

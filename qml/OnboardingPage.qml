@@ -135,6 +135,11 @@ EntryPage {
         }
     }
 
+    FirewallNote {
+        Layout.fillWidth: true
+        Layout.topMargin: 8
+        ahead: true
+    }
     Label {
         Layout.fillWidth: true
         Layout.topMargin: 16

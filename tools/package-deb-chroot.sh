@@ -16,7 +16,7 @@
 set -eu
 
 here=$(cd "$(dirname "$0")/.." && pwd)
-core=$(cd "$here/../ratatosk-core" && pwd)
+core=$(cd "$here/../ratatosk-core-stable" && pwd)
 suite=${DEBIAN_SUITE:-bookworm}
 mirror=${DEBIAN_MIRROR:-http://deb.debian.org/debian}
 cache=${XDG_CACHE_HOME:-$HOME/.cache}/ratatosk-qt-deb
@@ -54,11 +54,11 @@ fi
 # сборке под свою систему.
 as_root sh -eu -c '
 root=$1; mirror=$2; suite=$3; here=$4; core=$5
-mkdir -p "$root/src/Ratatosk-qt" "$root/src/ratatosk-core" "$root/cargo" "$root/rustup" "$root/mirror"
+mkdir -p "$root/src/Ratatosk-qt" "$root/src/ratatosk-core-stable" "$root/cargo" "$root/rustup" "$root/mirror"
 mount --rbind /dev "$root/dev"
 mount -t proc proc "$root/proc"
 mount --bind "$here" "$root/src/Ratatosk-qt"
-mount --bind "$core" "$root/src/ratatosk-core"
+mount --bind "$core" "$root/src/ratatosk-core-stable"
 mount --bind "${CARGO_HOME:-$HOME/.cargo}" "$root/cargo"
 mount --bind "${RUSTUP_HOME:-$HOME/.rustup}" "$root/rustup"
 case "$mirror" in

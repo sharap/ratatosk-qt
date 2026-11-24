@@ -210,6 +210,10 @@ DetailPage {
             }
         }
     }
+    FirewallNote {
+        Layout.fillWidth: true
+        visible: Qt.platform.os === "windows" && page.transports.lanEnabled
+    }
     Row {
         name: qsTr("Tor транспорт")
         hint: page.transports.torBlocked !== ""
@@ -928,6 +932,10 @@ DetailPage {
                 text: Session.lanNotice
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
+            }
+            FirewallNote {
+                Layout.fillWidth: true
+                ahead: true
             }
         }
 
