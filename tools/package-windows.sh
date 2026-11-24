@@ -9,8 +9,8 @@
 # -qtmultimedia, -qtimageformats, -qtsvg и цель Rust:
 #   rustup target add x86_64-pc-windows-gnu
 #
-# Пока только с локальной сетью: остальные дороги под Windows не проверены,
-# а Bluetooth там нет вовсе. Набор задаёт FEATURES (по умолчанию пусто).
+# Собирается со всеми дорогами, кроме Bluetooth: его под Windows нет вовсе.
+# Другой набор задаёт FEATURES; пустая строка — одна локальная сеть.
 set -eu
 
 here=$(cd "$(dirname "$0")/.." && pwd)
@@ -18,12 +18,14 @@ cd "$here"
 triple=x86_64-pc-windows-gnu
 mingw=${MINGW_ROOT:-/usr/x86_64-w64-mingw32/sys-root/mingw}
 
+features=${FEATURES-tor mail nostr ygg-node}
+
 if [ "${1:-}" != --no-build ]; then
     # --no-zstd: Qt под MinGW собран без zstd и сжатые им ресурсы не прочтёт.
     CXX_QT_AUTORCC_OPTIONS=--no-zstd \
     QMAKE=${QMAKE:-$(command -v x86_64-w64-mingw32-qmake-qt6)} \
     CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc \
-        cargo build --release --target $triple --no-default-features ${FEATURES:+--features "$FEATURES"}
+        cargo build --release --target $triple --no-default-features ${features:+--features "$features"}
 fi
 
 version=$(sh packaging/version.sh)

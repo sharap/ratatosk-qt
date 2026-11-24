@@ -50,6 +50,14 @@ fn main() {
         std::env::remove_var("QT_IM_MODULE");
     }
 
+    // Журнал ядра — только по просьбе: в файл, названный в переменной.
+    // У собранного под Windows приложения потока ошибок нет вовсе, и иначе
+    // узнать, отчего не поднялась ступень, неоткуда. Отбор — как RUST_LOG.
+    if let Some(path) = std::env::var("RATATOSK_QT_LOG").ok().filter(|path| !path.is_empty()) {
+        let filter = std::env::var("RATATOSK_QT_LOG_FILTER").unwrap_or_default();
+        ratatosk_ffi::enable_file_logging(filter, path);
+    }
+
     let started = Instant::now();
     // Расшифрованные копии вложений от прошлого запуска — мусор.
     files::clear_media_cache();
