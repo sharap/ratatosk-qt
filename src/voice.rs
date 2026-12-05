@@ -201,11 +201,11 @@ impl Loudness {
                 self.carry = Some(low);
             }
         }
-        let mut pairs = bytes.chunks_exact(2);
-        for pair in &mut pairs {
-            self.sample(i16::from_le_bytes([pair[0], pair[1]]));
+        let (pairs, rest) = bytes.as_chunks::<2>();
+        for &pair in pairs {
+            self.sample(i16::from_le_bytes(pair));
         }
-        if let [low] = pairs.remainder() {
+        if let [low] = rest {
             self.carry = Some(*low);
         }
     }
