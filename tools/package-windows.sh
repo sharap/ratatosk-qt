@@ -34,6 +34,10 @@ rm -rf "$out" && mkdir -p "$out"
 cp "target/$triple/release/ratatosk-qt.exe" "$out/"
 x86_64-w64-mingw32-strip "$out/ratatosk-qt.exe"
 cp LICENSE "$out/LICENSE.txt"
+# Пометка «пробная сборка»: что работает, что нет. Концы строк — как
+# у Windows и метка UTF-8 в начале: иначе старый Блокнот склеит строки
+# и не узнает кириллицу.
+{ printf '\357\273\277'; sed 's/$/\r/' packaging/windows/README.txt; } > "$out/README.txt"
 
 # Плагины Qt: окно, картинки, значки, стиль, проигрывание.
 for kind in platforms imageformats iconengines styles multimedia; do

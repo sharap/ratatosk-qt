@@ -79,8 +79,15 @@ chatmail можно подобрать из публичных списков: �
 
 ## Установка
 
-Готовые пакеты собираются скриптами из этого репозитория —
-см. [Сборка пакетов](#сборка-пакетов).
+Готовые пакеты лежат на странице
+[выпусков](https://github.com/sharap/ratatosk-qt/releases):
+
+| Пакет | Для чего |
+| --- | --- |
+| `ratatosk-qt-0.1.0-1.fc44.x86_64.rpm` | Fedora 44, x86-64 |
+| `ratatosk-qt_0.1.0_amd64.deb` | Debian 12, Ubuntu 24.04, x86-64 |
+| `ratatosk-qt-0.1.0-r0.apk` и `ratatosk-qt-nftables-0.1.0-r0.apk` | postmarketOS v25.12 на PinePhone (aarch64) |
+| `ratatosk-qt-0.1.0-windows-x64.zip` | Windows 10 и новее — **только попробовать**, многое не работает |
 
 ```sh
 sudo dnf install ./ratatosk-qt-0.1.0-1.fc44.x86_64.rpm            # Fedora
@@ -88,6 +95,9 @@ sudo apt install ./ratatosk-qt_0.1.0_amd64.deb                    # Debian, Ubun
 sudo apk add --allow-untrusted ratatosk-qt-0.1.0-r0.apk \
     ratatosk-qt-nftables-0.1.0-r0.apk                             # postmarketOS
 ```
+
+Для других систем и версий пакет собирается из исходников —
+см. [Сборка пакетов](#сборка-пакетов).
 
 Пакет ставит программу `ratatosk-qt`, ярлык и значок. Qt и модули QML
 подтягиваются зависимостями. Остальное необязательно — без него
@@ -157,6 +167,7 @@ cargo run --no-default-features --features tor,mail   # или выборочн�
 | `tools/package-deb.sh` | `.deb` для этой системы | Debian, Ubuntu |
 | `tools/package-deb-chroot.sh` | `.deb` для Debian 12 | любой Linux |
 | `tools/package-pmos.sh` | `.apk` и подпакет с правилами фаервола | телефон с postmarketOS |
+| `tools/package-pmos-qemu.sh` | то же для PinePhone (aarch64, postmarketOS v25.12) | любой Linux с qemu-user |
 | `tools/package-windows.sh` | папка и `.zip` для Windows (проба) | Fedora с MinGW |
 
 Пакет привязан к Qt той системы, где собран: rpm с Fedora 44 не встанет
@@ -185,6 +196,15 @@ DEBIAN_MIRROR=file:///путь/к/зеркалу tools/package-deb-chroot.sh   #
 opt-level = 2
 ```
 
+**Apk не на телефоне.** `tools/package-pmos-qemu.sh` разворачивает корень
+Alpine 3.23 для aarch64 в `~/.cache/ratatosk-qt-pmos` и собирает в нём
+под qemu — тоже без прав root. Первая сборка на 16 ядрах идёт около
+полутора часов, пересборка — минут пятнадцать: `target` корня
+сохраняется. Нужны qemu-user с binfmt для aarch64, а `apk.static`
+и ключи Alpine скрипт берёт у pmbootstrap (другие пути — `APK_STATIC`
+и `ALPINE_KEYS`). Пакет подписан ключом этого корня, на телефоне он
+ставится с `--allow-untrusted`.
+
 **Windows.** Пока проба: кросс-сборка MinGW на Linux. Собирается со всеми
 дорогами, кроме Bluetooth, — его под Windows нет вовсе. Выходит папка с
 `ratatosk-qt.exe`, библиотеками Qt и модулями QML — её можно запускать
@@ -192,7 +212,9 @@ opt-level = 2
 локальной сети, запуск Tor (соединяется с узлами). Почта, Nostr и меш под
 Windows собраны, но не проверены. На настоящей Windows окно открывается.
 Уведомлений, связки ключей и записи голоса там ещё нет: они сделаны через
-утилиты Linux.
+утилиты Linux. Всё это кратко пересказывает `README.txt` в архиве
+(`packaging/windows/README.txt`): архив — чтобы попробовать, а не
+для постоянной переписки.
 
 ```sh
 sudo dnf install mingw64-gcc-c++ mingw64-qt6-qtbase mingw64-qt6-qtdeclarative \

@@ -9,7 +9,7 @@ pkgname=ratatosk-qt
 pkgver=@VERSION@
 pkgrel=0
 pkgdesc="Ratatosk — переписка без серверов (Qt)"
-url="https://ratatosk.invalid"
+url="https://github.com/sharap/ratatosk-qt"
 arch="@ARCH@"
 license="GPL-3.0-only"
 # Библиотеки Qt abuild находит сам по бинарнику. Модули QML он не видит —
