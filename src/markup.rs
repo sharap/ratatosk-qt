@@ -220,10 +220,8 @@ impl Html {
                 }
             }
             TagEnd::TableHead | TagEnd::TableRow => self.out.push_str("<br>"),
-            TagEnd::Table => {
-                if self.out.ends_with("<br>") {
-                    self.out.truncate(self.out.len() - "<br>".len());
-                }
+            TagEnd::Table if self.out.ends_with("<br>") => {
+                self.out.truncate(self.out.len() - "<br>".len());
             }
             _ => {}
         }

@@ -141,9 +141,9 @@ impl Companion {
             }
             FfiCompanionEvent::StatusChanged { msg_id, status } => {
                 for message in state.history.values_mut().flatten().filter(|message| &message.msg_id == msg_id) {
-                    message.status = Some(status.clone());
+                    message.status = Some(*status);
                 }
-                vec![FfiEvent::StatusChanged { msg_id: msg_id.clone(), status: status.clone() }]
+                vec![FfiEvent::StatusChanged { msg_id: msg_id.clone(), status: *status }]
             }
             FfiCompanionEvent::Gone { chat_id, msg_ids } => {
                 if let Some(window) = state.history.get_mut(chat_id) {
@@ -412,7 +412,7 @@ fn message_of(message: &FfiCompanionMessage) -> FfiMessage {
         in_the_channel: None,
         author_ik: None,
         wall_ms: message.wall_ms,
-        status: message.status.clone(),
+        status: message.status,
         edited_at_ms: message.edited_at_ms,
         forwarded: message.forwarded,
         reactions: message

@@ -34,6 +34,8 @@ jobs:
             qml6-module-qttest
 
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
 
       - uses: Swatinem/rust-cache@v2
 
@@ -59,6 +61,9 @@ jobs:
             "$runner" -input "$t"
           done
 
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+
       # Сборка с одной локальной сетью, без живых ступеней ядра.
-      - name: Без ступеней доставки
-        run: cargo check --locked --no-default-features
+      - name: Clippy без ступеней доставки
+        run: cargo clippy --locked --all-targets --no-default-features -- -D warnings

@@ -26,6 +26,9 @@ mod scan;
 mod secrets;
 mod seed;
 mod session;
+// `setMailAccount` принимает ящик целиком, восемью полями: так его зовёт
+// QML. Атрибутов на модуле моста cxx-qt не пускает — разрешение здесь.
+#[allow(clippy::too_many_arguments)]
 mod transports;
 mod voice;
 

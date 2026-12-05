@@ -492,7 +492,7 @@ impl cxx_qt::Initialize for qobject::Files {
             }
             FfiEvent::FileWaitsForChannel { file_id, reason } => {
                 let file_id = account::to_hex(file_id);
-                let reason = ratatosk_ffi::file_waiting_text(reason.clone());
+                let reason = ratatosk_ffi::file_waiting_text(*reason);
                 qt_thread
                     .queue(move |files| files.stalled(QString::from(&file_id), QString::from(&reason)))
                     .is_ok()

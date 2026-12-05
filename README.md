@@ -345,6 +345,7 @@ tests/          проверки QML (qmltestrunner)
 
 ```sh
 cargo test                                              # логика на Rust
+cargo clippy --all-targets -- -D warnings               # то же, что в CI
 for t in tests/tst_*.qml; do                            # окно
     QT_QPA_PLATFORM=offscreen QT_QUICK_CONTROLS_STYLE=Material qmltestrunner -input "$t"
 done
@@ -382,4 +383,9 @@ RATATOSK_QT_ROOT=/tmp/a RATATOSK_QT_SHOT=/tmp/shot.png RATATOSK_QT_WIDTH=400 \
 
 ## Лицензия
 
-GPL-3.0 — см. [LICENSE](LICENSE).
+Код этого репозитория — GPL-3.0, см. [LICENSE](LICENSE).
+
+Ядро, [ratatosk-core](https://github.com/sharap/ratatosk-core), выходит
+под AGPL-3.0 и входит в собранную программу. GPL-3.0 разрешает такое
+соединение (§13), но на части ядра в собранной программе остаются
+условия AGPL-3.0.

@@ -568,18 +568,18 @@ fn load_chats() -> Vec<ChatRow> {
             waiting: group
                 .channel
                 .as_ref()
-                .and_then(|channel| channel.waiting.clone())
+                .and_then(|channel| channel.waiting)
                 .map(ratatosk_ffi::channel_waiting_text)
                 .unwrap_or_default(),
             waiting_offers: group
                 .channel
                 .as_ref()
-                .and_then(|channel| channel.waiting.clone())
+                .and_then(|channel| channel.waiting)
                 .is_some_and(ratatosk_ffi::channel_waiting_offers_a_notification),
             signal: group.channel.as_ref().map(channels::signal_text).unwrap_or_default(),
         });
     }
-    rows.sort_by(|a, b| b.wall_ms.cmp(&a.wall_ms));
+    rows.sort_by_key(|row| std::cmp::Reverse(row.wall_ms));
     rows
 }
 

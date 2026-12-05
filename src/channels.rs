@@ -221,7 +221,7 @@ pub fn announce_key(chat_hex: &str) -> String {
 pub fn signal_text(channel: &FfiChannel) -> String {
     match channel.signal {
         FfiChannelSignal::Fine => String::new(),
-        ref signal => ratatosk_ffi::channel_signal_text(signal.clone()),
+        ref signal => ratatosk_ffi::channel_signal_text(*signal),
     }
 }
 

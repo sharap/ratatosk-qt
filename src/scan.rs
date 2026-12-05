@@ -90,7 +90,7 @@ fn read_image(image: &QImage) -> Option<String> {
 
 /// Код с картинки из файла, либо слова о том, почему его нет.
 fn read_file(path: &str) -> Result<String, &'static str> {
-    let path = std::path::PathBuf::from(crate::files::local_path(path));
+    let path = crate::files::local_path(path);
     let size = std::fs::metadata(&path).map_err(|_| "Файл не прочитался")?.len();
     if size > MAX_FILE_BYTES {
         return Err("Картинка слишком большая");
