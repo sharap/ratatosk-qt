@@ -10,6 +10,10 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/sharap/ratatosk-qt/actions/workflows/ci.yml"><img src="https://github.com/sharap/ratatosk-qt/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+</p>
+
+<p align="center">
   <img src="docs/screen-wide.png" height="360" alt="Широкое окно: список чатов и переписка">
   &nbsp;
   <img src="docs/screen-narrow.png" height="360" alt="Узкое окно: одна панель, как на телефоне">
@@ -102,17 +106,18 @@ sudo apk add --allow-untrusted ratatosk-qt-0.1.0-r0.apk \
 
 ## Сборка из исходников
 
-Нужны Rust, компилятор C++ и заголовки Qt 6 (от 6.4). Ядро,
+Нужны Rust от 1.91, компилятор C++ и заголовки Qt 6 (от 6.4). Ядро,
 [ratatosk-core](https://github.com/sharap/ratatosk-core), cargo скачает
-сам: оно закреплено в `Cargo.toml` на проверенном коммите (сейчас
-`81e8d50`). Передвинуть на другой:
+сам: оно закреплено в `Cargo.toml` на выпуске (сейчас `v0.5.0`).
+Передвинуть на другой выпуск или коммит:
 
 ```sh
+tools/pin-core.sh v0.5.0     # тег выпуска
 tools/pin-core.sh <коммит>
 ```
 
 Собрать с ядром из своего каталога — заменить в `Cargo.toml` у
-`ratatosk-ffi` пару `git`/`rev` на `path = "../ratatosk-core/crates/ffi"`.
+`ratatosk-ffi` пару `git`/`tag` на `path = "../ratatosk-core/crates/ffi"`.
 
 ```sh
 git clone https://github.com/sharap/ratatosk-qt
