@@ -102,23 +102,22 @@ sudo apk add --allow-untrusted ratatosk-qt-0.1.0-r0.apk \
 
 ## Сборка из исходников
 
-Нужны Rust, компилятор C++, заголовки Qt 6 (от 6.4) и каталог ядра рядом:
-
-```
-ratatosk-core-stable/   ← ядро, закреплённое на проверенном коммите
-Ratatosk-qt/            ← этот репозиторий
-```
-
-Ядро берётся не из рабочего каталога `ratatosk-core`, где оно
-переписывается, а из его копии на закреплённом коммите — сейчас это
-`81e8d50`. Завести копию или передвинуть её на другой коммит:
+Нужны Rust, компилятор C++ и заголовки Qt 6 (от 6.4). Ядро,
+[ratatosk-core](https://github.com/sharap/ratatosk-core), cargo скачает
+сам: оно закреплено в `Cargo.toml` на проверенном коммите (сейчас
+`81e8d50`). Передвинуть на другой:
 
 ```sh
-tools/pin-core.sh            # на коммит, записанный в скрипте
-tools/pin-core.sh <коммит>   # на другой
+tools/pin-core.sh <коммит>
 ```
 
+Собрать с ядром из своего каталога — заменить в `Cargo.toml` у
+`ratatosk-ffi` пару `git`/`rev` на `path = "../ratatosk-core/crates/ffi"`.
+
 ```sh
+git clone https://github.com/sharap/ratatosk-qt
+cd ratatosk-qt
+
 # Fedora
 sudo dnf install gcc-c++ qt6-qtbase-devel qt6-qtdeclarative-devel \
     dbus-devel xz-devel
@@ -312,9 +311,9 @@ tools/          сборка пакетов, фаервол
 tests/          проверки QML (qmltestrunner)
 ```
 
-Ядро подключено как обычный крейт Rust (`../ratatosk-core-stable/crates/ffi`),
-без uniffi и JNA. События ядра приходят на его потоке и передаются окну
-через `qt_thread().queue`. Своего C++ — один заголовок в десяток строк:
+Ядро подключено как обычный крейт Rust (`ratatosk-ffi` из
+`ratatosk-core`), без uniffi и JNA. События ядра приходят на его потоке
+и передаются окну через `qt_thread().queue`. Своего C++ — один заголовок в десяток строк:
 значку в трее на рабочих столах без своей области уведомлений нужен
 `QApplication`, а в привязках Rust такого класса нет.
 

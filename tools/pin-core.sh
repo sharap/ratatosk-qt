@@ -1,23 +1,28 @@
 #!/bin/sh
-# Ядро для сборки: копия ratatosk-core, закреплённая на проверенном коммите.
-# Рабочий каталог ядра переписывается и может не собираться — приложение
-# собирается с этой копией. Сам ratatosk-core скрипт только читает.
+# Передвигает закреплённое ядро на другой коммит ratatosk-core:
+# переписывает `rev` в Cargo.toml и дописывает Cargo.lock.
 #
-#   tools/pin-core.sh            # на коммит, записанный ниже
-#   tools/pin-core.sh <коммит>   # на другой
+#   tools/pin-core.sh <коммит>
+#
+# Коммит должен быть отправлен на GitHub. Короткое имя раскрывается
+# по соседнему клону ../ratatosk-core, если он есть.
 set -eu
 
-pinned=81e8d50
-
 here=$(cd "$(dirname "$0")/.." && pwd)
-source=$here/../ratatosk-core
-copy=$here/../ratatosk-core-stable
-commit=${1:-$pinned}
+commit=${1:?"Укажите коммит ratatosk-core"}
 
-if [ ! -d "$copy/.git" ]; then
-    git clone -q --no-hardlinks "$source" "$copy"
-else
-    git -C "$copy" fetch -q origin
+case "$commit" in
+    *[!0-9a-f]*) full= ;;
+    *) [ ${#commit} -eq 40 ] && full=$commit || full= ;;
+esac
+if [ -z "$full" ]; then
+    full=$(git -C "$here/../ratatosk-core" rev-parse --verify "$commit^{commit}" 2>/dev/null) || {
+        echo "Не раскрыть «$commit»: дайте полный хеш коммита (40 знаков)." >&2
+        exit 1
+    }
 fi
-git -C "$copy" checkout -q --detach "$commit"
-echo "Ядро: $(git -C "$copy" log --oneline -1)"
+
+sed -i "s|^\(ratatosk-ffi = { git = \"[^\"]*\", rev = \"\)[0-9a-f]*\"|\1$full\"|" "$here/Cargo.toml"
+grep -q "rev = \"$full\"" "$here/Cargo.toml" || { echo "Строка ratatosk-ffi в Cargo.toml не найдена." >&2; exit 1; }
+(cd "$here" && cargo fetch -q)
+echo "Ядро: $full"

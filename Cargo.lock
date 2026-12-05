@@ -3866,6 +3866,7 @@ checksum = "a611d15b50743feb4c76b7d03edcb0e64f399c26961e4efe6975bc398be6aa3d"
 [[package]]
 name = "ratatosk-codec"
 version = "0.1.0"
+source = "git+https://github.com/sharap/ratatosk-core?rev=81e8d5092fab0eb89fde171915388f5dc3704444#81e8d5092fab0eb89fde171915388f5dc3704444"
 dependencies = [
  "ciborium",
  "data-encoding",
@@ -3876,6 +3877,7 @@ dependencies = [
 [[package]]
 name = "ratatosk-core"
 version = "0.1.0"
+source = "git+https://github.com/sharap/ratatosk-core?rev=81e8d5092fab0eb89fde171915388f5dc3704444#81e8d5092fab0eb89fde171915388f5dc3704444"
 dependencies = [
  "rand_core 0.6.4",
  "ratatosk-codec",
@@ -3894,10 +3896,12 @@ dependencies = [
 [[package]]
 name = "ratatosk-crdt"
 version = "0.1.0"
+source = "git+https://github.com/sharap/ratatosk-core?rev=81e8d5092fab0eb89fde171915388f5dc3704444#81e8d5092fab0eb89fde171915388f5dc3704444"
 
 [[package]]
 name = "ratatosk-crypto"
 version = "0.1.0"
+source = "git+https://github.com/sharap/ratatosk-core?rev=81e8d5092fab0eb89fde171915388f5dc3704444#81e8d5092fab0eb89fde171915388f5dc3704444"
 dependencies = [
  "argon2",
  "blake3",
@@ -3919,6 +3923,7 @@ dependencies = [
 [[package]]
 name = "ratatosk-ffi"
 version = "0.1.0"
+source = "git+https://github.com/sharap/ratatosk-core?rev=81e8d5092fab0eb89fde171915388f5dc3704444#81e8d5092fab0eb89fde171915388f5dc3704444"
 dependencies = [
  "ratatosk-codec",
  "ratatosk-core",
@@ -3937,6 +3942,7 @@ dependencies = [
 [[package]]
 name = "ratatosk-proto"
 version = "0.1.0"
+source = "git+https://github.com/sharap/ratatosk-core?rev=81e8d5092fab0eb89fde171915388f5dc3704444#81e8d5092fab0eb89fde171915388f5dc3704444"
 dependencies = [
  "data-encoding",
  "ratatosk-codec",
@@ -3964,6 +3970,7 @@ dependencies = [
 [[package]]
 name = "ratatosk-store"
 version = "0.1.0"
+source = "git+https://github.com/sharap/ratatosk-core?rev=81e8d5092fab0eb89fde171915388f5dc3704444#81e8d5092fab0eb89fde171915388f5dc3704444"
 dependencies = [
  "ratatosk-codec",
  "ratatosk-crdt",
@@ -3977,6 +3984,7 @@ dependencies = [
 [[package]]
 name = "ratatosk-transport"
 version = "0.1.0"
+source = "git+https://github.com/sharap/ratatosk-core?rev=81e8d5092fab0eb89fde171915388f5dc3704444#81e8d5092fab0eb89fde171915388f5dc3704444"
 dependencies = [
  "arti-client",
  "async-imap",
@@ -4009,6 +4017,7 @@ dependencies = [
 [[package]]
 name = "ratatosk-wire"
 version = "0.1.0"
+source = "git+https://github.com/sharap/ratatosk-core?rev=81e8d5092fab0eb89fde171915388f5dc3704444#81e8d5092fab0eb89fde171915388f5dc3704444"
 
 [[package]]
 name = "rcgen"

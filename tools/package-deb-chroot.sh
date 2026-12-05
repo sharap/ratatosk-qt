@@ -16,7 +16,6 @@
 set -eu
 
 here=$(cd "$(dirname "$0")/.." && pwd)
-core=$(cd "$here/../ratatosk-core-stable" && pwd)
 suite=${DEBIAN_SUITE:-bookworm}
 mirror=${DEBIAN_MIRROR:-http://deb.debian.org/debian}
 cache=${XDG_CACHE_HOME:-$HOME/.cache}/ratatosk-qt-deb
@@ -49,16 +48,18 @@ if [ ! -e "$root/etc/debian_version" ]; then
         "$bootstrap" --variant=minbase --no-check-gpg "$suite" "$root" "$mirror"
 fi
 
-# Внутри корня: зеркало, исходники (приложение и ядро рядом, как снаружи)
-# и свой Rust. Сборка идёт в отдельный каталог target, чтобы не мешать
-# сборке под свою систему.
+# Ядро и крейты скачиваются здесь, в свой ~/.cargo: внутри корня сборка
+# идёт без сети.
+(cd "$here" && cargo fetch -q)
+
+# Внутри корня: зеркало, исходники и свой Rust. Сборка идёт в отдельный
+# каталог target, чтобы не мешать сборке под свою систему.
 as_root sh -eu -c '
-root=$1; mirror=$2; suite=$3; here=$4; core=$5
-mkdir -p "$root/src/Ratatosk-qt" "$root/src/ratatosk-core-stable" "$root/cargo" "$root/rustup" "$root/mirror"
+root=$1; mirror=$2; suite=$3; here=$4
+mkdir -p "$root/src/Ratatosk-qt" "$root/cargo" "$root/rustup" "$root/mirror"
 mount --rbind /dev "$root/dev"
 mount -t proc proc "$root/proc"
 mount --bind "$here" "$root/src/Ratatosk-qt"
-mount --bind "$core" "$root/src/ratatosk-core-stable"
 mount --bind "${CARGO_HOME:-$HOME/.cargo}" "$root/cargo"
 mount --bind "${RUSTUP_HOME:-$HOME/.rustup}" "$root/rustup"
 case "$mirror" in
@@ -69,7 +70,7 @@ echo "deb $source $suite main" > "$root/etc/apt/sources.list"
 # apt сбрасывает права до пользователя _apt, а в пространстве имён нельзя.
 echo "APT::Sandbox::User \"root\";" > "$root/etc/apt/apt.conf.d/99sandbox"
 exec env -i HOME=/root TERM=dumb LANG=C.UTF-8 DEBIAN_FRONTEND=noninteractive \
-    PATH=/cargo/bin:/usr/sbin:/usr/bin:/sbin:/bin CARGO_HOME=/cargo RUSTUP_HOME=/rustup \
+    PATH=/cargo/bin:/usr/sbin:/usr/bin:/sbin:/bin CARGO_HOME=/cargo RUSTUP_HOME=/rustup CARGO_NET_OFFLINE=true \
     http_proxy="${http_proxy:-}" https_proxy="${https_proxy:-}" \
     chroot "$root" sh -eu -c "
         apt-get update -q >/dev/null
@@ -79,4 +80,4 @@ exec env -i HOME=/root TERM=dumb LANG=C.UTF-8 DEBIAN_FRONTEND=noninteractive \
         cd /src/Ratatosk-qt
         CARGO_TARGET_DIR=target/deb-$suite tools/package-deb.sh
     "
-' sh "$root" "$mirror" "$suite" "$here" "$core"
+' sh "$root" "$mirror" "$suite" "$here"
